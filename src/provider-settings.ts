@@ -20,11 +20,11 @@ export type PromptCacheTtlSetting = typeof PROMPT_CACHE_TTLS[number]
 export type SubagentSpeedTier = 'standard' | 'fast'
 export interface AccountPreferences {
   alias?: string
-  /** Absent means included. */
+  /** Legacy setting, still respected by explicitly configured tiers only. */
   poolEnabled?: boolean
-  /** Absent means no separate picker entries. */
+  /** @deprecated Kept for compatibility; account routes are always independent. */
   independentEntry?: boolean
-  /** Absent allows every model; [] allows none. */
+  /** Legacy tier allowlist; absent allows every model, [] allows none. */
   poolModels?: string[]
 }
 export interface ProviderPreferences {

@@ -1,8 +1,7 @@
 /**
- * Same-subscription account pools: aggregation by catalog wire id, member
- * selection (priority failover and quota-aware urgency with sticky
- * hysteresis), stream failover (switch before the first chunk, never after),
- * extra tier listing, and capability intersection. Members are fake adapters.
+ * Explicit tiers: ownership and listing, member selection (priority failover
+ * and quota-aware urgency with sticky hysteresis), stream failover, and
+ * capability intersection. Members are fake adapters.
  */
 
 import { test } from 'node:test'
@@ -12,8 +11,7 @@ import { LlmAdapter, LlmError, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, LlmModelInfo, LlmResolvedModelInfo, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { PoolAdapter } from '../src/providers/pool.js'
 import { unionAccountCatalogs } from '../src/providers/accounts.js'
-import { buildAccountPools, poolKey } from '../src/providers/pool-family.js'
-import type { PoolDefinition, PoolMemberRef, ProviderPoolSource } from '../src/providers/pool-family.js'
+import type { PoolMemberRef } from '../src/providers/pool-family.js'
 import { accountKey, memberKey, PoolHealthRegistry } from '../src/providers/pool-health.js'
 import { PoolUsageTracker } from '../src/providers/pool-usage.js'
 import { OAuthEndpointError } from '../src/providers/common.js'
@@ -25,21 +23,26 @@ import type { AccountAwareAdapter } from '../src/providers/accounts.js'
 const SessionId = (id: string): NonNullable<GenerateOptions['sessionId']> =>
   id as NonNullable<GenerateOptions['sessionId']>
 
-const OPTIONS: GenerateOptions = { provider: 'codex', model: 'm', messages: [] }
+const OPTIONS: GenerateOptions = { provider: 'codex', model: 'tier', messages: [] }
 
-test('prepared pools dispatch only members whose capabilities were resolved', async () => {
+test('prepared tiers keep the accounts whose capabilities were resolved, even after the default changes', async () => {
   const adapter = new FakeAdapter(() => serveOk())
   adapter.resolveOwnModel = async (provider, model, account?: string) => {
     if (account === 'a1') throw new Error('capabilities unavailable')
     return { provider, id: model, name: model, context: { contextWindow: 100 } }
   }
-  let families = freshAccounts()
-  const { pool } = makePool({ codex: adapter }, { familiesFn: async () => families })
-  const prepared = await pool.prepareCall('codex', 'm')
-  families = new Map([[poolKey('codex', 'm'), { members: [{ provider: 'codex', account: 'new', model: 'm' }] }]])
-  pool.invalidate()
+  let defaultAccount = 'a2'
+  const { pool } = makePool({ codex: adapter }, {
+    defaultAccount: async () => defaultAccount,
+    tiers: { tier: [{ provider: 'codex', account: 'a1', model: 'm' }, { provider: 'codex', model: 'm' }] },
+  })
+  const prepared = await pool.prepareCall('codex', 'tier')
+  defaultAccount = 'a3'
   await collect(prepared.stream(OPTIONS))
   assert.deepEqual(adapter.accounts, ['a2'])
+  const next = await pool.prepareCall('codex', 'tier')
+  await collect(next.stream(OPTIONS))
+  assert.deepEqual(adapter.accounts, ['a2', 'a3'])
 })
 
 for (const withUsage of [false, true]) test(`pool handles terminal failure before content (usage=${withUsage}) like a thrown failure`, async () => {
@@ -74,19 +77,22 @@ test('pool preserves external terminal failure code and provider facts', async (
 })
 
 test('pool canonicalizes legacy aliases before deduplication', async () => {
-  const adapter = new FakeAdapter(() => serveOk())
+  const adapter = new FakeAdapter((_options, account) => account === 'canonical'
+    ? serveFail(new LlmError('try another account', 'TRANSPORT')) : serveOk())
   const pool = new PoolAdapter({
     adapters: { codex: adapter }, health: new PoolHealthRegistry(),
     usage: new PoolUsageTracker(() => undefined), strategy: 'priority', switchMargin: 2,
     defaultAccount: async () => 'canonical',
     resolveAccount: async (_provider, account) => account === 'legacy' ? 'canonical' : account,
-    families: async () => new Map([[poolKey('codex', 'm'), { members: [
+    tiers: { tier: [
       { provider: 'codex', model: 'm', account: 'legacy' },
       { provider: 'codex', model: 'm', account: 'canonical' },
-    ] }]]), tiers: {}, onWarn: () => {},
+      { provider: 'codex', model: 'm' },
+      { provider: 'codex', model: 'm', account: 'other' },
+    ] }, onWarn: () => {},
   })
   await collect(pool.stream(OPTIONS))
-  assert.deepEqual(adapter.accounts, ['canonical'])
+  assert.deepEqual(adapter.accounts, ['canonical', 'other'])
 })
 
 test('pool context intersects each account and each model, including same-provider tiers', async () => {
@@ -100,14 +106,14 @@ test('pool context intersects each account and each model, including same-provid
     adapters: { codex: adapter }, health: new PoolHealthRegistry(),
     usage: new PoolUsageTracker(() => undefined), strategy: 'priority', switchMargin: 2,
     defaultAccount: async () => 'large', onWarn: () => {},
-    families: async () => new Map([[poolKey('codex', 'm'), { members: [
+    tiers: { tier: [
       { provider: 'codex', model: 'm', account: 'large' },
       { provider: 'codex', model: 'm', account: 'small' },
-    ] }]]),
-    tiers: {},
+      { provider: 'codex', model: 'other', account: 'large' },
+    ] },
   })
-  assert.equal((await pool.resolveModel('codex', 'm')).context?.contextWindow, 300000)
-  assert.deepEqual(visited, ['m/large', 'm/small'])
+  assert.equal((await pool.resolveModel('codex', 'tier')).context?.contextWindow, 300000)
+  assert.deepEqual(visited, ['m/large', 'm/small', 'other/large'])
 })
 
 /** A scripted member adapter: serves chunks from `serve`, counts calls and the accounts used. */
@@ -178,14 +184,13 @@ async function collect(iterable: AsyncIterable<StreamChunk>): Promise<StreamChun
   return chunks
 }
 
-/** Two Codex accounts of one catalog model (the default account-pool shape). */
-const freshAccounts = (): Map<string, PoolDefinition> =>
-  new Map([[poolKey('codex', 'm'), {
-    members: [
-      { provider: 'codex', account: 'a1', model: 'm' },
-      { provider: 'codex', account: 'a2', model: 'm' },
-    ],
-  }]])
+/** Two Codex accounts explicitly configured as members of one tier. */
+const DEFAULT_TIERS: Record<string, PoolMemberRef[]> = {
+  tier: [
+    { provider: 'codex', account: 'a1', model: 'm' },
+    { provider: 'codex', account: 'a2', model: 'm' },
+  ],
+}
 
 interface PoolHarness {
   pool: PoolAdapter
@@ -200,10 +205,8 @@ function makePool(
     strategy?: 'priority' | 'quota_aware' | 'quota_normalized'
     switchMargin?: number
     usage?: (provider: ProviderId, account: string) => (() => Promise<ProviderUsage>) | undefined
-    families?: Map<string, PoolDefinition>
     tiers?: Record<string, PoolMemberRef[]>
-    defaultAccount?: string
-    familiesFn?: () => Promise<Map<string, PoolDefinition>>
+    defaultAccount?: (provider: ProviderId) => Promise<string | undefined>
   } = {},
 ): PoolHarness {
   const health = new PoolHealthRegistry()
@@ -215,18 +218,11 @@ function makePool(
     usage,
     strategy: options.strategy ?? 'priority',
     switchMargin: options.switchMargin ?? 2,
-    defaultAccount: () => Promise.resolve(options.defaultAccount ?? 'a1'),
-    families: options.familiesFn ?? (() => Promise.resolve(options.families ?? freshAccounts())),
-    tiers: options.tiers ?? {},
+    defaultAccount: options.defaultAccount ?? (async () => 'a1'),
+    tiers: options.tiers ?? DEFAULT_TIERS,
     onWarn: message => { warnings.push(message) },
   })
   return { pool, health, usage, warnings }
-}
-
-/** A one-or-more-account pool source (every account sees the same catalog). */
-function source(provider: ProviderId, ids: string[], accounts: readonly string[] = ['a1']): ProviderPoolSource {
-  const models = ids.map(id => ({ provider, id, name: id }))
-  return { catalogs: accounts.map(account => ({ account, models })) }
 }
 
 test('unionAccountCatalogs keeps the first account\'s row and appends unique ids', async () => {
@@ -297,120 +293,59 @@ test('unionAccountCatalogs sits out an account that exceeds the timeout', async 
   assert.ok(Date.now() - started < 500)
 })
 
-test('buildAccountPools pools two accounts of one provider under the wire id', () => {
-  const pools = buildAccountPools({
-    claude: source('claude', ['claude-sonnet-4-5-20250929'], ['alice', 'bob']),
-  })
-  assert.deepEqual(pools.get(poolKey('claude', 'claude-sonnet-4-5-20250929'))?.members, [
-    { provider: 'claude', account: 'alice', model: 'claude-sonnet-4-5-20250929' },
-    { provider: 'claude', account: 'bob', model: 'claude-sonnet-4-5-20250929' },
-  ])
-})
-
-test('buildAccountPools does not cross providers or invent a family key', () => {
-  const pools = buildAccountPools({
-    copilot: source('copilot', ['gpt-5.4', 'claude-sonnet-4.5']),
-    codex: source('codex', ['gpt-5.4']),
-    claude: source('claude', ['claude-sonnet-4-5-20250929']),
-  })
-  // Each model stays on its own provider — even when the wire id matches.
-  assert.deepEqual(pools.get(poolKey('codex', 'gpt-5.4'))?.members.map(member => member.provider), ['codex'])
-  assert.deepEqual(pools.get(poolKey('copilot', 'gpt-5.4'))?.members.map(member => member.provider), ['copilot'])
-  assert.equal(pools.has(poolKey('claude', 'claude-sonnet-4.5')), false)
-  assert.equal(pools.has(poolKey('claude', 'claude-sonnet-4-5-20250929')), true)
-})
-
-test('buildAccountPools only pools accounts whose catalog lists the model', () => {
-  const pools = buildAccountPools({
-    claude: {
-      catalogs: [
-        { account: 'plus', models: [{ provider: 'claude', id: 'sonnet', name: 'Sonnet' }] },
-        { account: 'max', models: [
-          { provider: 'claude', id: 'sonnet', name: 'Sonnet' },
-          { provider: 'claude', id: 'opus', name: 'Opus' },
-        ] },
-      ],
-    },
-  })
-  assert.deepEqual(pools.get(poolKey('claude', 'sonnet'))?.members, [
-    { provider: 'claude', account: 'plus', model: 'sonnet' },
-    { provider: 'claude', account: 'max', model: 'sonnet' },
-  ])
-  // Only the Max account lists Opus — pinned to Max, still in the picker.
-  assert.deepEqual(pools.get(poolKey('claude', 'opus'))?.members, [
-    { provider: 'claude', account: 'max', model: 'opus' },
-  ])
-})
-
-test('buildAccountPools records a single-account model as a one-member route', () => {
-  const pools = buildAccountPools({
-    claude: source('claude', ['claude-sonnet-5'], ['alice']),
-    codex: source('codex', ['gpt-5.4'], ['a1', 'a2']),
-  })
-  assert.deepEqual(pools.get(poolKey('claude', 'claude-sonnet-5'))?.members, [
-    { provider: 'claude', account: 'alice', model: 'claude-sonnet-5' },
-  ])
-  assert.equal(pools.get(poolKey('codex', 'gpt-5.4'))?.members.length, 2)
-})
-
-test('modelsForProvider lists only extra tiers, not account pools', async () => {
+test('the pool owns and lists only explicit tiers under the first member’s provider', async () => {
   const { pool } = makePool(
-    { codex: new FakeAdapter(() => serveOk()) },
-    { tiers: { smart: [{ provider: 'codex', account: 'a1', model: 'other' }] } },
-  )
-  const extras = await pool.modelsForProvider('codex')
-  assert.deepEqual(extras.map(model => model.id), ['smart'])
-  assert.equal(extras[0].provider, 'codex')
-  // The account pool reuses the catalog row — it is not listed again.
-  assert.equal(extras.some(model => model.id === 'm'), false)
-  assert.deepEqual(await pool.modelsForProvider('claude'), [])
-})
-
-test('a model listed by one account is pinned to that account', async () => {
-  const family = new Map<string, PoolDefinition>([
-    [poolKey('codex', 'pro-only'), {
-      members: [{ provider: 'codex', account: 'max', model: 'pro-only' }],
-    }],
-  ])
-  const codex = new FakeAdapter((_options, account) => serveOk(account))
-  const { pool } = makePool({ codex }, { families: family })
-  assert.equal(await pool.owns('codex', 'pro-only'), true)
-  const chunks = await collect(pool.stream({ provider: 'codex', model: 'pro-only', messages: [] }))
-  assert.equal((chunks[0] as { text: string }).text, 'max')
-  assert.deepEqual(codex.accounts, ['max'])
-})
-
-test('owns recognizes the account pool on its provider and catalog id', async () => {
-  const { pool } = makePool({ codex: new FakeAdapter(() => serveOk()) })
-  assert.equal(await pool.owns('codex', 'm'), true)
-  assert.equal(await pool.owns('claude', 'm'), false)
-  assert.equal(await pool.owns('codex', 'unknown'), false)
-})
-
-test('a tier overriding an account-pool id wins with a single warning', async () => {
-  const { pool, warnings } = makePool(
     { codex: new FakeAdapter(() => serveOk()), claude: new FakeAdapter(() => serveOk()) },
-    { tiers: { m: [{ provider: 'codex', account: 'a1', model: 'other' }] } },
+    { tiers: { tier: [{ provider: 'codex', model: 'm' }, { provider: 'claude', model: 'm' }] } },
   )
-  const extras = await pool.modelsForProvider('codex')
-  assert.deepEqual(extras.map(model => model.id), ['m'])
-  await pool.modelsForProvider('codex')
-  assert.equal(warnings.filter(message => message.includes('overrides')).length, 1)
+  assert.deepEqual(await pool.modelsForProvider('codex'), [{ provider: 'codex', id: 'tier', name: 'tier' }])
+  assert.deepEqual(await pool.modelsForProvider('claude'), [])
+  assert.equal(await pool.owns('codex', 'tier'), true)
+  assert.equal(await pool.owns('claude', 'tier'), false)
+  assert.equal(await pool.owns('codex', 'm'), false, 'a member’s wire id is not a tier')
+  await assert.rejects(pool.resolveModel('codex', 'm'), { code: 'NO_ADAPTER' })
+  await assert.rejects(collect(pool.stream({ ...OPTIONS, provider: 'claude' })), { code: 'NO_ADAPTER' })
 })
 
-test('invalidate drops the pools snapshot so the next read reassembles', async () => {
-  let reads = 0
-  const familiesFn = async (): Promise<Map<string, PoolDefinition>> => {
-    reads += 1
-    return freshAccounts()
-  }
-  const { pool } = makePool({ codex: new FakeAdapter(() => serveOk()) }, { familiesFn })
-  await pool.owns('codex', 'm')
-  await pool.owns('codex', 'm')
-  assert.equal(reads, 1)
-  pool.invalidate()
-  await pool.owns('codex', 'm')
-  assert.equal(reads, 2)
+test('unregistered members are skipped without moving the tier to another provider', async () => {
+  const codex = new FakeAdapter((options, account) => serveOk(`${options.provider}/${account}/${options.model}`))
+  const { pool } = makePool({ codex }, { tiers: {
+    tier: [{ provider: 'claude', model: 'other' }, { provider: 'codex', account: 'a2', model: 'm' }],
+    unregistered: [{ provider: 'grok', model: 'unavailable' }],
+    empty: [],
+  } })
+  assert.deepEqual(await pool.modelsForProvider('claude'), [{ provider: 'claude', id: 'tier', name: 'tier' }])
+  assert.deepEqual(await pool.modelsForProvider('codex'), [])
+  assert.deepEqual(await pool.modelsForProvider('grok'), [])
+  assert.equal(await pool.owns('grok', 'unregistered'), false)
+  const prepared = await pool.prepareCall('claude', 'tier')
+  const chunks = await collect(prepared.stream({ ...OPTIONS, provider: 'claude' }))
+  assert.equal((chunks[0] as { text: string }).text, 'codex/a2/m')
+})
+
+test('reserved account model IDs cannot be configured as tiers', async () => {
+  const codex = new FakeAdapter(() => serveOk())
+  const reserved = '~account:a1:m'
+  const { pool } = makePool({ codex }, { tiers: { [reserved]: DEFAULT_TIERS.tier } })
+  assert.deepEqual(await pool.modelsForProvider('codex'), [])
+  assert.equal(await pool.owns('codex', reserved), false)
+  await assert.rejects(pool.resolveModel('codex', reserved), { code: 'NO_ADAPTER' })
+  await assert.rejects(collect(pool.stream({ ...OPTIONS, model: reserved })), { code: 'NO_ADAPTER' })
+  assert.deepEqual(codex.accounts, [])
+})
+
+test('tier definitions are detached from the initial config', async () => {
+  const codex = new FakeAdapter((options, account) => serveOk(`${account}/${options.model}`))
+  const member: PoolMemberRef = { provider: 'codex', account: 'a1', model: 'm' }
+  const tiers: Record<string, PoolMemberRef[]> = { tier: [member] }
+  const { pool } = makePool({ codex }, { tiers })
+  member.account = 'a2'
+  tiers.tier.unshift({ provider: 'codex', account: 'a3', model: 'other' })
+  tiers.added = tiers.tier
+  delete tiers.tier
+  assert.equal(await pool.owns('codex', 'added'), false)
+  const chunks = await collect(pool.stream(OPTIONS))
+  assert.equal((chunks[0] as { text: string }).text, 'a1/m')
 })
 
 test('priority: the first healthy account serves', async () => {
@@ -422,14 +357,17 @@ test('priority: the first healthy account serves', async () => {
   assert.equal(codex.calls, 1)
 })
 
-test('priority: a configured member without an account uses the default account', async () => {
+test('priority: an unpinned tier member uses the live default or skips when none exists', async () => {
   const codex = new FakeAdapter(() => serveOk('codex'))
-  const family = new Map<string, PoolDefinition>([
-    [poolKey('codex', 'm'), { members: [{ provider: 'codex', model: 'm' }, { provider: 'codex', account: 'bob', model: 'm' }] }],
-  ])
-  const { pool } = makePool({ codex }, { families: family, defaultAccount: 'alice' })
+  let account: string | undefined = 'alice'
+  const { pool } = makePool({ codex }, {
+    tiers: { tier: [{ provider: 'codex', model: 'm' }, { provider: 'codex', account: 'bob', model: 'm' }] },
+    defaultAccount: async () => account,
+  })
   await collect(pool.stream(OPTIONS))
-  assert.deepEqual(codex.accounts, ['alice'])
+  account = undefined
+  await collect(pool.stream(OPTIONS))
+  assert.deepEqual(codex.accounts, ['alice', 'bob'])
 })
 
 test('priority: a cooling account is skipped', async () => {
@@ -619,17 +557,12 @@ test('quota_aware: fallback failure never falls through to a known exhausted acc
 
 test('quota_aware: an account without telemetry sinks behind a measured one', async () => {
   const copilot = new FakeAdapter((_options, account) => serveOk(account))
-  const family = new Map<string, PoolDefinition>([
-    [poolKey('copilot', 'm'), {
-      members: [
-        { provider: 'copilot', account: 'a1', model: 'm' },
-        { provider: 'copilot', account: 'a2', model: 'm' },
-      ],
-    }],
-  ])
   const { pool } = makePool({ copilot }, {
     strategy: 'quota_aware',
-    families: family,
+    tiers: { tier: [
+      { provider: 'copilot', account: 'a1', model: 'm' },
+      { provider: 'copilot', account: 'a2', model: 'm' },
+    ] },
     // a1 has no fetcher (urgency 0); a2 is measured — even 90% used wins.
     usage: usageFetchers({ 'copilot/a2': windowUsage(90, 60 * 60_000) }),
   })
@@ -694,16 +627,11 @@ test('stream: a pre-chunk quota failure cools the whole account and fails over',
 test('stream: a claude quota failure cools only the failing member', async () => {
   const claude = new FakeAdapter((_options, account) =>
     account === 'a1' ? serveFail(new LlmError('lane full', 'QUOTA')) : serveOk('a2'))
-  const family = new Map<string, PoolDefinition>([
-    [poolKey('claude', 'claude-opus-5'), {
-      members: [
-        { provider: 'claude', account: 'a1', model: 'claude-opus-5' },
-        { provider: 'claude', account: 'a2', model: 'claude-opus-5' },
-      ],
-    }],
-  ])
-  const { pool, health } = makePool({ claude }, { families: family })
-  await collect(pool.stream({ provider: 'claude', model: 'claude-opus-5', messages: [] }))
+  const { pool, health } = makePool({ claude }, { tiers: { tier: [
+    { provider: 'claude', account: 'a1', model: 'claude-opus-5' },
+    { provider: 'claude', account: 'a2', model: 'claude-opus-5' },
+  ] } })
+  await collect(pool.stream({ ...OPTIONS, provider: 'claude' }))
   assert.equal(health.isMemberAvailable('claude', 'a1', 'claude-opus-5'), false)
   assert.equal(health.isMemberAvailable('claude', 'a1', 'claude-sonnet-5'), true)
 })
@@ -899,10 +827,9 @@ test('Codex stream overload preserves the reported seconds through pool exhausti
 test('stream: a transport failure on a single-member pool is reported as TRANSPORT, not RATE_LIMIT (issue #139)', async () => {
   const transport = new LlmError('codex API request failed: ECONNRESET', 'TRANSPORT')
   const codex = new FakeAdapter(() => serveFail(transport))
-  const single = new Map<string, PoolDefinition>([
-    [poolKey('codex', 'm'), { members: [{ provider: 'codex', account: 'only', model: 'm' }] }],
-  ])
-  const { pool, health, warnings } = makePool({ codex }, { families: single })
+  const { pool, health, warnings } = makePool({ codex }, {
+    tiers: { tier: [{ provider: 'codex', account: 'only', model: 'm' }] },
+  })
   await assert.rejects(
     collect(pool.stream(OPTIONS)),
     (error: unknown) => {
@@ -912,13 +839,13 @@ test('stream: a transport failure on a single-member pool is reported as TRANSPO
       assert.equal(error.cause, transport, 'the cause chain is kept')
       assert.equal(
         error.message,
-        'pool "m" exhausted: 1 of 1 member(s) failed; last codex/only/m (TRANSPORT: codex API request failed: ECONNRESET)',
+        'pool "tier" exhausted: 1 of 1 member(s) failed; last codex/only/m (TRANSPORT: codex API request failed: ECONNRESET)',
       )
       return true
     },
   )
   assert.equal(health.isMemberAvailable('codex', 'only', 'm'), true, 'a transport blip records no cooldown')
-  assert.ok(warnings.some(message => message.startsWith('pool "m" exhausted: 1 of 1 member(s) failed')), 'the exhaustion is logged')
+  assert.ok(warnings.some(message => message.startsWith('pool "tier" exhausted: 1 of 1 member(s) failed')), 'the exhaustion is logged')
 })
 
 test('stream: a pool whose every member is already cooling reports the cooling reason (issue #139)', async () => {
@@ -934,7 +861,7 @@ test('stream: a pool whose every member is already cooling reports the cooling r
       assert.equal(error.code, 'SERVER', 'the earliest-recovering record names the code')
       const retryAfter = error.failure.providerRetryAfterMs
       assert.ok(retryAfter !== undefined && retryAfter > 0 && retryAfter <= 90_000)
-      assert.match(error.message, /^pool "m" exhausted: every member is cooling down; codex\/a1\/m \(SERVER\) recovers in 1m\d\ds$/)
+      assert.match(error.message, /^pool "tier" exhausted: every member is cooling down; codex\/a1\/m \(SERVER\) recovers in 1m\d\ds$/)
       return true
     },
   )
@@ -959,21 +886,11 @@ test('stream: a mixed failover keeps the last member\'s code with the cooling me
   )
 })
 
-test('resolveModel uses the pool display name', async () => {
-  const family = new Map<string, PoolDefinition>([
-    [poolKey('codex', 'm'), {
-      members: [
-        { provider: 'codex', account: 'a1', model: 'm' },
-        { provider: 'codex', account: 'a2', model: 'm' },
-      ],
-      name: 'GPT-5.4',
-      description: 'Latest frontier model.',
-    }],
-  ])
-  const { pool } = makePool({ codex: new FakeAdapter(() => serveOk()) }, { families: family })
-  const resolved = await pool.resolveModel('codex', 'm')
-  assert.equal(resolved.name, 'GPT-5.4')
-  assert.equal(resolved.description, 'Latest frontier model.')
+test('resolveModel presents the configured alias, not a member model id', async () => {
+  const { pool } = makePool({ codex: new FakeAdapter(() => serveOk()) })
+  const resolved = await pool.resolveModel('codex', OPTIONS.model)
+  assert.equal(resolved.id, OPTIONS.model)
+  assert.equal(resolved.name, OPTIONS.model)
 })
 
 test('resolveModel intersects member capabilities conservatively', async () => {
@@ -1002,16 +919,11 @@ test('resolveModel intersects member capabilities conservatively', async () => {
     },
     inputModalities: ['text'],
   })
-  const family = new Map<string, PoolDefinition>([
-    [poolKey('codex', 'smart'), {
-      members: [
+  const smart: PoolMemberRef[] = [
         { provider: 'codex', account: 'a1', model: 'big' },
         { provider: 'claude', account: 'a1', model: 'small' },
-      ],
-      extra: true,
-    }],
-  ])
-  const { pool } = makePool({ codex: first, claude: second }, { families: family })
+  ]
+  const { pool } = makePool({ codex: first, claude: second }, { tiers: { smart } })
   const resolved = await pool.resolveModel('codex', 'smart')
   assert.equal(resolved.context?.contextWindow, 100_000)
   assert.equal(resolved.defaultMaxTokens, 64_000)
@@ -1033,15 +945,11 @@ class FailingResolveAdapter extends FakeAdapter {
 
 test('resolveModel skips a member that fails to resolve and warns once', async () => {
   const ok = new FakeAdapter(() => serveOk(), { context: { contextWindow: 200_000 } })
-  const family = new Map<string, PoolDefinition>([
-    [poolKey('codex', 'smart'), {
-      members: [
+  const smart: PoolMemberRef[] = [
         { provider: 'codex', account: 'a1', model: 'm' },
         { provider: 'claude', account: 'a1', model: 'm' },
-      ],
-    }],
-  ])
-  const { pool, warnings } = makePool({ codex: ok, claude: new FailingResolveAdapter() }, { families: family })
+  ]
+  const { pool, warnings } = makePool({ codex: ok, claude: new FailingResolveAdapter() }, { tiers: { smart } })
   const resolved = await pool.resolveModel('codex', 'smart')
   assert.equal(resolved.context?.contextWindow, 200_000)
   await pool.resolveModel('codex', 'smart')
@@ -1053,24 +961,20 @@ test('resolveModel throws NO_ADAPTER only when every member fails to resolve', a
     codex: new FailingResolveAdapter(),
   })
   await assert.rejects(
-    pool.resolveModel('codex', 'm'),
+    pool.resolveModel('codex', OPTIONS.model),
     (error: unknown) => error instanceof LlmError && error.code === 'NO_ADAPTER',
   )
 })
 
 test('resolveModel reports unknown modalities when members share none', async () => {
-  const family = new Map<string, PoolDefinition>([
-    [poolKey('codex', 'smart'), {
-      members: [
+  const smart: PoolMemberRef[] = [
         { provider: 'codex', account: 'a1', model: 'vision' },
         { provider: 'claude', account: 'a1', model: 'text' },
-      ],
-    }],
-  ])
+  ]
   const { pool } = makePool({
     codex: new FakeAdapter(() => serveOk(), { inputModalities: ['image'] }),
     claude: new FakeAdapter(() => serveOk(), { inputModalities: ['text'] }),
-  }, { families: family })
+  }, { tiers: { smart } })
   const resolved = await pool.resolveModel('codex', 'smart')
   assert.equal(resolved.inputModalities, undefined)
 })
@@ -1078,7 +982,7 @@ test('resolveModel reports unknown modalities when members share none', async ()
 test('resolveModel: a pool id equal to the catalog wire id cannot recurse', async () => {
   const codex = new FakeAdapter(() => serveOk(), { context: { contextWindow: 100_000 } })
   const { pool } = makePool({ codex })
-  const resolved = await pool.resolveModel('codex', 'm')
+  const resolved = await pool.resolveModel('codex', OPTIONS.model)
   assert.equal(resolved.context?.contextWindow, 100_000)
   assert.equal(codex.directResolves, 0, 'member resolution went through resolveOwnModel')
 })

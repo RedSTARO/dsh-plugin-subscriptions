@@ -10,6 +10,7 @@ export async function* streamAccountWithReplay(
   options: GenerateOptions,
   account: string,
   model = options.model,
+  routeId = options.model,
 ): AsyncIterable<StreamChunk> {
   const key = createHash('sha256').update(JSON.stringify([options.provider, account, model])).digest('hex')
   const messages = options.messages.map(message => {
@@ -31,7 +32,7 @@ export async function* streamAccountWithReplay(
     const { replayState: _discarded, ...withoutReplay } = source
     return { ...message, source: withoutReplay }
   })
-  for await (const chunk of adapter.streamAccount({ ...options, model, messages }, account)) {
+  for await (const chunk of adapter.streamAccount({ ...options, model, messages }, account, routeId)) {
     if (chunk.type === 'finish' && chunk.replayState !== undefined) {
       yield { ...chunk, replayState: { ...chunk.replayState, response: {
         kind: REPLAY_KIND, version: 1, key, state: chunk.replayState.response,

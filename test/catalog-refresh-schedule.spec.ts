@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { Context } from '@deepseek-ai/cordis'
 import { LlmRuntime } from '@deepseek-ai/dsh-llm'
+import { accountModelId } from '../src/account-model-id.js'
 import { CodexAdapter } from '../src/providers/codex.js'
 import { saveAccountSession } from '../src/auth/store.js'
 import { catalogStore } from '../src/providers/catalog-store.js'
@@ -136,8 +137,9 @@ test('registered plugin refreshes at startup and hourly, while menus and disposa
     for (let i = 0; i < 30; i++) await settle()
     t.mock.timers.tick(6 * 60_000)
     for (let i = 0; i < 10; i++) {
-      assert.equal((await llm.listModels('codex'))[0].id, 'cached')
-      await llm.resolveModelInfo('codex', 'cached')
+      const id = accountModelId('c', 'cached')
+      assert.equal((await llm.listModels('codex'))[0].id, id)
+      await llm.resolveModelInfo('codex', id)
     }
     assert.equal(requests, 1, 'six-minute-old cached menu reads do not fetch')
     t.mock.timers.tick(54 * 60_000)

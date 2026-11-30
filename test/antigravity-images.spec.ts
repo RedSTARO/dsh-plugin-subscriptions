@@ -13,7 +13,6 @@ import { AntigravityAdapter } from '../src/providers/antigravity.js'
 import { PoolAdapter } from '../src/providers/pool.js'
 import { PoolHealthRegistry, memberKey } from '../src/providers/pool-health.js'
 import { PoolUsageTracker } from '../src/providers/pool-usage.js'
-import { poolKey } from '../src/providers/pool-family.js'
 import { AntigravityStreamTranslator, streamAntigravity, toAntigravityContents } from '../src/translate/antigravity.js'
 import type { AntigravityPart, AntigravityResponseEvent } from '../src/translate/antigravity.js'
 import { resolveImages } from '../src/translate/resolved.js'
@@ -254,8 +253,8 @@ for (const mode of ['success', 'empty', 'missing-store', 'invalid', 'storage'] a
     const warnings: string[] = []
     const pool = new PoolAdapter({ adapters: { antigravity: raw }, health, usage: new PoolUsageTracker(() => undefined),
       strategy: 'priority', switchMargin: 2, defaultAccount: async () => 'alice',
-      families: async () => new Map([[poolKey('antigravity', OPTIONS.model), { members: ['alice', 'bob'].map(account => ({ provider: 'antigravity' as const, model: OPTIONS.model, account })) }]]),
-      tiers: {}, onWarn: value => warnings.push(value) })
+      tiers: { [OPTIONS.model]: ['alice', 'bob'].map(account => ({ provider: 'antigravity', model: OPTIONS.model, account })) },
+      onWarn: value => warnings.push(value) })
     if (mode === 'success') {
       for (let i = 0; i < 2; i++) {
         const result = assemble(await collect(pool.stream(OPTIONS)))

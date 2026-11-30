@@ -667,7 +667,7 @@ export interface CodexAdapterOptions {
    * whether this session's current choice sends the model on the fast tier;
    * absent means every request stays on standard routing.
    */
-  speedFor?: (sessionId: string | undefined, model: string) => Promise<boolean> | boolean
+  speedFor?: (sessionId: string | undefined, routeId: string) => Promise<boolean> | boolean
 }
 
 const CODEX_CALL_ID_MAX_LENGTH = 64
@@ -1021,30 +1021,23 @@ export class CodexAdapter extends LlmAdapter {
     return (await this.discovered(model, account))?.fastTier === true
   }
 
-  /** Ids of every discovered model with a fast tier (the Speed toggle's visibility list). */
-  async fastCapableModels(): Promise<string[]> {
+  /** Fast-tier model ids discovered for one account, or the union when omitted. */
+  async fastCapableModels(account?: string): Promise<string[]> {
     if (!this.options.discovery) return []
-    // Not logged in → no fast models, so the Speed toggle hides after logout
-    // (mirrors the listModels guard above). Union every account: a fast-capable
-    // model only the non-default lists (e.g. gpt-5.6-sol) must still show Speed.
-    const accounts = (await this.options.tokens.list()).map(entry => entry.key)
-    if (accounts.length === 0) return []
-    const seen = new Set<string>()
-    const ids: string[] = []
-    for (const account of accounts) {
+    const accounts = account === undefined
+      ? (await this.options.tokens.list()).map(entry => entry.key)
+      : [account]
+    const ids = new Set<string>()
+    for (const key of accounts) {
       try {
-        const catalog = await this.catalogFor(account)
-        const models = await catalog.resolve(() => this.fetchCatalog(account))
-        for (const model of models ?? []) {
-          if (model.fastTier !== true || seen.has(model.id)) continue
-          seen.add(model.id)
-          ids.push(model.id)
-        }
+        const catalog = await this.catalogFor(key)
+        const models = await catalog.resolve(() => this.fetchCatalog(key))
+        for (const model of models ?? []) if (model.fastTier === true) ids.add(model.id)
       } catch {
-        // sit out
+        // One unavailable account should not suppress its siblings.
       }
     }
-    return ids
+    return [...ids]
   }
 
   override async resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
@@ -1105,23 +1098,24 @@ export class CodexAdapter extends LlmAdapter {
       yield* pool.stream(options)
       return
     }
-    yield* this.streamCore(options)
+    yield* this.streamCore(options, await this.options.tokens.defaultAccount())
   }
 
-  /** Pool seam: stream through one specific account instead of the default. */
-  streamAccount(options: GenerateOptions, account: string): AsyncIterable<StreamChunk> {
-    return this.streamCore(options, account)
+  /** `routeId` is for local Speed preferences only; options.model is the wire ID. */
+  streamAccount(options: GenerateOptions, account: string, routeId?: string): AsyncIterable<StreamChunk> {
+    return this.streamCore(options, account, routeId)
   }
 
-  private async *streamCore(options: GenerateOptions, account?: string): AsyncIterable<StreamChunk> {
+  private async *streamCore(options: GenerateOptions, account: string | undefined, routeId = options.model): AsyncIterable<StreamChunk> {
     const watchdog = idleWatchdog(options.signal, this.options.streamIdleTimeoutMs)
     try {
-      let session = await this.options.tokens.session(account)
-      let response = await this.request(options, session, watchdog.signal)
+      const tokens = this.options.tokens.pinnedTokens(account)
+      let session = await tokens.session()
+      let response = await this.request(options, session, watchdog.signal, routeId, account)
       if (response.status === 401) {
-        // One forced refresh + retry on an unexpired-but-rejected token.
-        session = await this.options.tokens.session(account, true)
-        response = await this.request(options, session, watchdog.signal)
+        // One forced refresh + retry using the same account.
+        session = await tokens.session(true)
+        response = await this.request(options, session, watchdog.signal, routeId, account)
       }
       if (!response.ok) {
         throw await httpLlmError(response, 'codex API', {
@@ -1140,10 +1134,11 @@ export class CodexAdapter extends LlmAdapter {
     }
   }
 
-  private async request(options: GenerateOptions, session: CodexSession, signal: AbortSignal): Promise<Response> {
+  private async request(options: GenerateOptions, session: CodexSession, signal: AbortSignal, routeId: string, account: string | undefined): Promise<Response> {
     const messages = await resolveImages(projectCodexMessages(options.messages), this.options.resolveAttachments?.(), signal)
-    const fast = this.options.speedFor !== undefined
-      && await this.options.speedFor(options.sessionId, options.model)
+    const fast = account !== undefined && this.options.speedFor !== undefined
+      && await this.options.speedFor(options.sessionId, routeId)
+      && await this.supportsFastTier(options.model, account)
     const body = codexRequestBody(options, toResponsesInput(messages, options.system), fast)
     return proxiedFetch(CODEX_API_URL, {
       method: 'POST',

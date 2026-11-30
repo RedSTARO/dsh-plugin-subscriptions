@@ -5,7 +5,8 @@ import type { AccountPreferences, PromptCacheTtlSetting, ProviderPreferences } f
 import type { SubscriptionProvider } from './SubscriptionsSection.js'
 import type { SubscriptionsKey } from './locales.js'
 import { callSubscriptionsAuth } from './subscriptions-rpc.js'
-import { accountModelRows, accountPoolSelection, mergeAccountChanges, mergeLatestAccounts } from './account-preferences.js'
+import { mergeAccountChanges, mergeLatestAccounts } from './account-preferences.js'
+import { accountRouteLabels } from '../account-model-id.js'
 import type { AccountCatalogRow } from './account-preferences.js'
 import { ProviderModelEditor } from './ProviderModelEditor.js'
 import type { ProviderModelEditorHandle } from './ProviderModelEditor.js'
@@ -128,7 +129,7 @@ export function ProviderAccountManager({ provider, name, accountsVersion, rpc, t
   const contextInvalid = contextWindow !== '' && parseBudget(contextWindow) === undefined
   const reserveInvalid = outputReserve !== '' && parseBudget(outputReserve) === undefined
 
-  function edit(key: string, next: AccountPreferences) {
+  function edit(key: string, next: NonNullable<ProviderPreferences['accounts']>[string]) {
     setChanges(current => ({ ...current, [key]: next }))
   }
   /**
@@ -188,6 +189,9 @@ export function ProviderAccountManager({ provider, name, accountsVersion, rpc, t
   }
   const activeAccount = catalog?.accounts.some(account => account.key === selectedAccount)
     ? selectedAccount : catalog?.accounts[0]?.key
+  const sourceLabels = accountRouteLabels((catalog?.accounts ?? []).map(({ key, label }) => ({
+    key, label: (changes[key] ?? catalog?.settings.accounts?.[key])?.alias || label,
+  })))
   // Encode UTF-16 units rather than using raw account identifiers in DOM ids.
   const accountId = (key: string) => Array.from({ length: key.length }, (_, index) => key.charCodeAt(index).toString(16).padStart(4, '0')).join('') || 'empty'
   return <dialog className="dsh-subscription-manager" ref={dialog} aria-labelledby={title} aria-describedby={description}
@@ -230,15 +234,12 @@ export function ProviderAccountManager({ provider, name, accountsVersion, rpc, t
         {catalog.accounts.length > 0 && <SubscriptionTabs prefix={tabIdPrefix} label={t('accountsTabs')}
           scrollLeftLabel={t('scrollAccountsLeft')} scrollRightLabel={t('scrollAccountsRight')}
           active={activeAccount} onSelect={setSelectedAccount} tabRefs={tabRefs} tabs={catalog.accounts.map(account => {
-            const alias = (changes[account.key] ?? catalog.settings.accounts?.[account.key])?.alias?.trim()
-            return { key: account.key, id: accountId(account.key), label: alias || account.label,
-              ariaLabel: alias ? alias + ' — ' + account.label : account.label }
+            const sourceLabel = sourceLabels.get(account.key) ?? account.label
+            return { key: account.key, id: accountId(account.key), label: sourceLabel,
+              ariaLabel: sourceLabel === account.label ? account.label : sourceLabel + ' — ' + account.label }
           })} />}
         {catalog.accounts.map(account => {
           const preferences = changes[account.key] ?? catalog.settings.accounts?.[account.key] ?? {}
-          const selected = accountPoolSelection(preferences, account.models)
-          const models = accountModelRows(account, preferences).sort((a, b) =>
-            b.name.localeCompare(a.name, undefined, { sensitivity: 'base', numeric: true }) || b.id.localeCompare(a.id))
           return <div key={account.key} role="tabpanel" id={`${tabIdPrefix}-panel-${accountId(account.key)}`}
             aria-labelledby={`${tabIdPrefix}-tab-${accountId(account.key)}`} hidden={activeAccount !== account.key} tabIndex={0}>
           <fieldset style={{ ...stack, border, borderRadius: 'var(--dsw-radius-lg, 12px)', padding: 14, margin: 0 }}>
@@ -254,38 +255,7 @@ export function ProviderAccountManager({ provider, name, accountsVersion, rpc, t
                   edit(account.key, next)
                 }} />
             </label>
-            <label><input type="checkbox" checked={preferences.poolEnabled !== false}
-              onChange={event => edit(account.key, { ...preferences, poolEnabled: event.target.checked })} /> {t('accountsPoolEnabled')}</label>
-            <label><input type="checkbox" checked={preferences.independentEntry === true}
-              onChange={event => edit(account.key, { ...preferences, independentEntry: event.target.checked })} /> {t('accountsIndependent')}</label>
             <p className="dsh-subscription-hint">{t('accountsIndependentHint')}</p>
-            <details>
-              <summary style={{ cursor: 'pointer', fontSize: 13 }}>{t('accountsModels')} · {preferences.poolModels === undefined
-                ? t('accountsModelsAll') : t('accountsModelsCount', { count: preferences.poolModels.length })}</summary>
-              <div style={{ ...stack, marginTop: 12 }}>
-                <p className="dsh-subscription-hint">{t('accountsModelsHint')}</p>
-                <label><input type="checkbox" checked={preferences.poolModels === undefined} onChange={event => {
-                  const next = { ...preferences }
-                  if (event.target.checked) delete next.poolModels
-                  else next.poolModels = account.models.map(model => model.id)
-                  edit(account.key, next)
-                }} /> {t('accountsModelsAutomatic')}</label>
-                <div style={actions}>
-                  <button type="button" onClick={() => edit(account.key, { ...preferences, poolModels: models.map(model => model.id) })}>{t('modelsSelectAll')}</button>
-                  <button type="button" onClick={() => edit(account.key, { ...preferences, poolModels: [] })}>{t('modelsSelectNone')}</button>
-                </div>
-                <div style={{ ...stack, gap: 8, maxHeight: 240, overflowY: 'auto' }}>
-                  {models.map(model => <label key={model.id} style={{ overflowWrap: 'anywhere' }}>
-                    <input type="checkbox" checked={selected.has(model.id)} onChange={event => {
-                      const next = new Set(selected)
-                      if (event.target.checked) next.add(model.id); else next.delete(model.id)
-                      edit(account.key, { ...preferences, poolModels: [...next] })
-                    }} /> {model.name}{model.unavailable && ` (${t('modelsUnavailable')})`}
-                  </label>)}
-                  {models.length === 0 && <p className="dsh-subscription-hint">{t('accountsNoModels')}</p>}
-                </div>
-              </div>
-            </details>
           </fieldset>
           </div>
         })}

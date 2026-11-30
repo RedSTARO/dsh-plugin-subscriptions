@@ -794,9 +794,11 @@ export class ClaudeAdapter extends LlmAdapter {
     return cache
   }
 
-  private async discovered(model: string): Promise<DiscoveredModel | undefined> {
+  private async discovered(model: string, account?: string): Promise<DiscoveredModel | undefined> {
     if (!this.options.discovery) return undefined
-    const accounts = (await this.options.tokens.list()).map(entry => entry.key)
+    const accounts = account === undefined
+      ? (await this.options.tokens.list()).map(entry => entry.key)
+      : [account]
     return discoverAcrossAccounts(accounts, async account => {
       const catalog = await this.catalogFor(account)
       const models = await catalog.resolve(() => this.fetchCatalog(account))
@@ -882,8 +884,8 @@ export class ClaudeAdapter extends LlmAdapter {
   }
 
   /** Capability resolution of the provider's own models (the pool resolves members here). */
-  async resolveOwnModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
-    const disc = await this.discovered(model)
+  async resolveOwnModel(provider: string, model: string, account?: string): Promise<LlmResolvedModelInfo> {
+    const disc = await this.discovered(model, account)
     const configured = this.options.models.find(entry => entry.id === model)
     const reasoning = mergeReasoning(this.options.defaultEffortOf?.(model), disc?.reasoning)
     return {
@@ -917,10 +919,10 @@ export class ClaudeAdapter extends LlmAdapter {
     const watchdog = idleWatchdog(options.signal, this.options.streamIdleTimeoutMs)
     try {
       let session = await this.options.tokens.session(account)
-      let sent = await this.request(options, session, watchdog.signal)
+      let sent = await this.request(options, session, watchdog.signal, account)
       if (sent.response.status === 401) {
         session = await this.options.tokens.session(account, true)
-        sent = await this.request(options, session, watchdog.signal)
+        sent = await this.request(options, session, watchdog.signal, account)
       }
       let failure = sent.response.ok ? undefined : await this.failure(sent.response)
       if (failure !== undefined && sent.replayedThinking > 0 && isRefusedThinkingError(failure)) {
@@ -929,7 +931,7 @@ export class ClaudeAdapter extends LlmAdapter {
         // way, so send the turn once without replayed thinking; the response
         // records the refusal, so no thinking from before it is sent again.
         this.options.onWarn?.(`claude: replayed thinking was refused; retrying without it (${failure.message.slice(0, 200)})`)
-        sent = await this.request(options, session, watchdog.signal, false)
+        sent = await this.request(options, session, watchdog.signal, account, false)
         failure = sent.response.ok ? undefined : await this.failure(sent.response)
       }
       if (failure !== undefined) throw failure
@@ -972,6 +974,7 @@ export class ClaudeAdapter extends LlmAdapter {
     options: GenerateOptions,
     session: ClaudeSession,
     signal: AbortSignal,
+    account: string | undefined,
     replayThinking = true,
   ): Promise<{ response: Response; binding: ThinkingBinding; replayedThinking: number }> {
     const messages = await resolveImages(
@@ -989,7 +992,7 @@ export class ClaudeAdapter extends LlmAdapter {
         )
       }
     }
-    const disc = await this.discovered(options.model)
+    const disc = await this.discovered(options.model, account)
     const maxTokens = options.maxTokens
       ?? claudeMaxTokens(this.options.models.find(entry => entry.id === options.model), disc)
     const thinking = this.thinkingParam(disc?.thinkingType, maxTokens)

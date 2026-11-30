@@ -792,9 +792,11 @@ export class CopilotAdapter extends LlmAdapter {
    * a long conversation — a mid-turn refetch must neither block nor fail the
    * call before provider I/O.
    */
-  private async discovered(model: string): Promise<DiscoveredModel | undefined> {
+  private async discovered(model: string, account?: string): Promise<DiscoveredModel | undefined> {
     if (!this.options.discovery) return undefined
-    const accounts = (await this.options.tokens.list()).map(entry => entry.key)
+    const accounts = account === undefined
+      ? (await this.options.tokens.list()).map(entry => entry.key)
+      : [account]
     return discoverAcrossAccounts(accounts, async account => {
       const catalog = await this.catalogFor(account)
       const models = await catalog.resolve(() => this.fetchCatalog(account))
@@ -928,8 +930,8 @@ export class CopilotAdapter extends LlmAdapter {
   }
 
   /** Capability resolution of the provider's own models (the pool resolves members here). */
-  async resolveOwnModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
-    const discovered = await this.discovered(model)
+  async resolveOwnModel(provider: string, model: string, account?: string): Promise<LlmResolvedModelInfo> {
+    const discovered = await this.discovered(model, account)
     const configured = this.options.models.find(entry => entry.id === model)
     // Efforts come from the discovered catalog's reasoning_effort array; a
     // model that did not advertise one exposes none, so the harness rejects
@@ -973,7 +975,7 @@ export class CopilotAdapter extends LlmAdapter {
       // tools with a reasoning effort (gpt-5.4 400s on the chat wire then).
       // A configured `wire` outranks the catalog (see configuredWireEntry).
       const wire = copilotRequestWire(
-        this.configuredWireEntry(options.model) ?? await this.discovered(options.model),
+        this.configuredWireEntry(options.model) ?? await this.discovered(options.model, account),
         options,
       )
       let session = await this.options.tokens.session(account)

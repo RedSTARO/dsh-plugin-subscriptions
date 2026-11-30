@@ -819,9 +819,11 @@ export class GrokAdapter extends LlmAdapter {
    * lapsed mid-turn would fail the call with UNSUPPORTED_REASONING_EFFORT
    * before provider I/O.
    */
-  private async discovered(model: string): Promise<DiscoveredModel | undefined> {
+  private async discovered(model: string, account?: string): Promise<DiscoveredModel | undefined> {
     if (!this.options.discovery) return undefined
-    const accounts = (await this.options.tokens.list()).map(entry => entry.key)
+    const accounts = account === undefined
+      ? (await this.options.tokens.list()).map(entry => entry.key)
+      : [account]
     return discoverAcrossAccounts(accounts, async account => {
       const catalog = await this.catalogFor(account)
       const models = await catalog.resolve(() => this.fetchCatalog(account))
@@ -838,8 +840,8 @@ export class GrokAdapter extends LlmAdapter {
   }
 
   /** Capability resolution of the provider's own models (the pool resolves members here). */
-  async resolveOwnModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
-    const discovered = await this.discovered(model)
+  async resolveOwnModel(provider: string, model: string, account?: string): Promise<LlmResolvedModelInfo> {
+    const discovered = await this.discovered(model, account)
     const configured = this.options.models.find(entry => entry.id === model)
     // Efforts come from the discovered CLI catalog; models it does not
     // cover expose none, so the harness rejects explicit efforts before

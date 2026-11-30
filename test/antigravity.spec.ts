@@ -541,12 +541,11 @@ test('Antigravity preserves tool-result images after parallel tool responses', (
   assert.equal(parts[imageIndex].inlineData?.data, 'aW1hZ2U=')
 })
 
-test('Antigravity fails over between accounts through the shared pool before emitting content', async () => {
+test('Antigravity fails over between accounts only when invoked through an explicit tier before emitting content', async () => {
   const { tokens } = accountTokens()
   const { PoolAdapter } = await import('../src/providers/pool.js')
   const { PoolHealthRegistry } = await import('../src/providers/pool-health.js')
   const { PoolUsageTracker } = await import('../src/providers/pool-usage.js')
-  const { poolKey } = await import('../src/providers/pool-family.js')
   const visited: string[] = []
   let pool: InstanceType<typeof PoolAdapter> | undefined
   const adapter = new AntigravityAdapter({
@@ -562,15 +561,15 @@ test('Antigravity fails over between accounts through the shared pool before emi
   pool = new PoolAdapter({
     adapters: { antigravity: adapter }, health: new PoolHealthRegistry(),
     usage: new PoolUsageTracker(() => undefined), strategy: 'priority', switchMargin: 2,
-    defaultAccount: () => tokens.defaultAccount(), onWarn: () => {}, tiers: {},
-    families: async () => new Map([[poolKey('antigravity', 'gemini-3-flash'), { members: [
+    defaultAccount: () => tokens.defaultAccount(), onWarn: () => {},
+    tiers: { 'flash-tier': [
       { provider: 'antigravity', model: 'gemini-3-flash', account: 'alice' },
       { provider: 'antigravity', model: 'gemini-3-flash', account: 'bob' },
-    ] }]]),
+    ] },
   })
-  assert.equal((await adapter.resolveModel('antigravity', 'gemini-3-flash')).id, 'gemini-3-flash')
+  assert.equal((await adapter.resolveModel('antigravity', 'flash-tier')).id, 'flash-tier')
   const chunks: StreamChunk[] = []
-  for await (const chunk of adapter.stream(options([]))) chunks.push(chunk)
+  for await (const chunk of adapter.stream({ ...options([]), model: 'flash-tier' })) chunks.push(chunk)
   assert.deepEqual(visited, ['Bearer alice', 'Bearer bob'])
   assert.equal(chunks.at(-1)?.type, 'finish')
 })

@@ -1,8 +1,5 @@
 /**
- * The pool adapter: same-subscription account routing, plus optional
- * configured tier extras. The picker is the union of every account's
- * catalog. A model listed by several accounts failovers; a model listed by
- * one account is pinned to it. Tiers are extra picker rows. Member
+ * Routes explicitly configured tiers, not individual account models. Member
  * selection is sticky per session (so prompt caches survive) and optionally
  * quota-aware; failures fail over to the next member as long as no stream
  * content chunk has been emitted (leading usage remains buffered).
@@ -21,10 +18,10 @@ import type {
   PreparedAdapterCall,
   StreamChunk,
 } from '@deepseek-ai/dsh-llm'
+import { ACCOUNT_MODEL_PREFIX } from '../account-model-id.js'
 import type { ProviderId } from '../auth/store.js'
 import type { AccountAwareAdapter } from './accounts.js'
-import type { ConcretePoolMember, PoolDefinition, PoolMemberRef } from './pool-family.js'
-import { poolKey } from './pool-family.js'
+import type { ConcretePoolMember, PoolMemberRef } from './pool-family.js'
 import { accountKey, classifyPoolFailure, memberKey, PoolHealthRegistry } from './pool-health.js'
 import type { MemberQuota, PoolUsageTracker } from './pool-usage.js'
 import { llmErrorFromFailure, withAbortSignal } from './common.js'
@@ -45,11 +42,14 @@ export interface PoolAdapterOptions {
   defaultAccount: (provider: ProviderId) => Promise<string | undefined>
   /** Resolve legacy account aliases before pool deduplication and cache identity. */
   resolveAccount?: (provider: ProviderId, account: string) => Promise<string>
-  /** Account pools (auto-aggregated plus config overrides), resolved lazily. */
-  families: () => Promise<Map<string, PoolDefinition>>
-  /** User-configured extra picker entries (heterogeneous fallbacks), by pool id. */
+  /** User-configured picker entries (ordered fallbacks), by tier id. */
   tiers: Record<string, PoolMemberRef[]>
   onWarn: (message: string) => void
+}
+
+interface TierDefinition {
+  readonly owner: ProviderId
+  readonly members: readonly Readonly<PoolMemberRef>[]
 }
 
 /** Bound on sticky-session memory; oldest entries evict past it. */
@@ -62,115 +62,53 @@ function memberLabel(member: PoolMemberRef): string {
     : `${member.provider}/${member.account}/${member.model}`
 }
 
-/** How long a pools snapshot is trusted (auth changes invalidate immediately). */
-const POOLS_CACHE_TTL_MS = 5_000
-
 export class PoolAdapter extends LlmAdapter {
   /** sessionId|poolId → member key of the last member that served a chunk. */
   private readonly sticky = new Map<string, string>()
-  /** Messages already warned about — configuration diagnostics repeat every request otherwise. */
+  /** Messages already warned about — a member can fail resolution repeatedly. */
   private readonly warned = new Set<string>()
-  /**
-   * Short-lived pools snapshot. `owns()` runs on every resolveModel — the
-   * model picker issues one per entry — and pool assembly touches every
-   * provider's catalog and account store, so recompute at most this often.
-   * Auth changes bump {@link generation} so a stale snapshot cannot land.
-   */
-  private poolsCache: { at: number; pools: Map<string, PoolDefinition> } | undefined
-  private poolsInflight: Promise<Map<string, PoolDefinition>> | undefined
-  private generation = 0
+  private readonly tiers: ReadonlyMap<string, TierDefinition>
 
   constructor(private readonly options: PoolAdapterOptions) {
     super()
+    const tiers = new Map<string, TierDefinition>()
+    for (const [id, members] of Object.entries(options.tiers)) {
+      if (id.startsWith(ACCOUNT_MODEL_PREFIX)) {
+        options.onWarn(`tier pool "${id}" uses the reserved account model prefix; ignoring it`)
+        continue
+      }
+      // The first configured member owns the alias even if it cannot serve.
+      const owner = members[0]?.provider
+      if (owner === undefined) continue
+      const usable = members.filter(member => options.adapters[member.provider] !== undefined)
+      if (usable.length > 0) tiers.set(id, { owner, members: usable.map(member => ({ ...member })) })
+    }
+    this.tiers = tiers
   }
 
-  /** Drop the pools snapshot so the next read reflects the current accounts. */
-  invalidate(): void {
-    this.generation += 1
-    this.poolsCache = undefined
-    this.poolsInflight = undefined
-  }
-
-  /** Warn once per distinct message (pools() runs on every request). */
   private warnOnce(message: string): void {
     if (this.warned.has(message)) return
     this.warned.add(message)
     this.options.onWarn(message)
   }
 
-  /** Drop members whose adapter is not registered (copy — caller state is shared). */
-  private usable(pools: Map<string, PoolDefinition>): Map<string, PoolDefinition> {
-    const result = new Map<string, PoolDefinition>(pools)
-    for (const [id, definition] of [...result]) {
-      const kept = definition.members.filter(member => this.options.adapters[member.provider] !== undefined)
-      if (kept.length === 0) result.delete(id)
-      else if (kept.length < definition.members.length) result.set(id, { ...definition, members: kept })
-    }
-    return result
+  private tierFor(provider: string, id: string): TierDefinition | undefined {
+    const tier = this.tiers.get(id)
+    return tier?.owner === provider ? tier : undefined
   }
 
-  /** Account pools (auto-aggregated plus config overrides) with usable members. */
-  private async familyPools(): Promise<Map<string, PoolDefinition>> {
-    return this.usable(new Map<string, PoolDefinition>(await this.options.families()))
-  }
-
-  /** All pools (account pools merged with extra tiers) with usable members. */
-  private async pools(): Promise<Map<string, PoolDefinition>> {
-    const cached = this.poolsCache
-    if (cached !== undefined && Date.now() - cached.at < POOLS_CACHE_TTL_MS) return cached.pools
-    const gen = this.generation
-    this.poolsInflight ??= this.assemblePools()
-      .then((pools) => {
-        if (this.generation === gen) this.poolsCache = { at: Date.now(), pools }
-        return pools
-      })
-      .finally(() => {
-        this.poolsInflight = undefined
-      })
-    return this.poolsInflight
-  }
-
-  /** Recompute the pools snapshot (account pools merged with extra tiers). */
-  private async assemblePools(): Promise<Map<string, PoolDefinition>> {
-    const pools = await this.familyPools()
-    for (const [id, members] of Object.entries(this.options.tiers)) {
-      if (members.length === 0) continue
-      const owner = members[0].provider
-      const key = poolKey(owner, id)
-      if (pools.has(key)) this.warnOnce(`tier pool "${id}" overrides the account pool of the same id under ${owner}`)
-      pools.set(key, { members, extra: true })
-    }
-    return this.usable(pools)
-  }
-
-  /**
-   * Extra picker rows one provider lists (configured tiers). Account pools
-   * reuse the catalog entry of the same wire id, so they are not listed
-   * again — the picker stays one row per model in ChatGPT / Claude / ….
-   */
+  /** Configured tier picker rows for one provider. */
   async modelsForProvider(provider: ProviderId): Promise<LlmModelInfo[]> {
-    const pools = await this.pools()
     const models: LlmModelInfo[] = []
-    for (const [key, definition] of pools) {
-      if (definition.extra !== true) continue
-      if (!key.startsWith(`${provider}/`)) continue
-      const id = key.slice(provider.length + 1)
-      models.push({
-        provider,
-        id,
-        name: definition.name ?? id,
-        ...definition.description === undefined ? {} : { description: definition.description },
-      })
+    for (const [id, { owner }] of this.tiers) {
+      if (owner === provider) models.push({ provider, id, name: id })
     }
     return models
   }
 
-  /**
-   * Whether `model` on `provider`'s route is served here (several accounts
-   * fail over, one account is pinned, or a configured tier).
-   */
+  /** Whether `model` on `provider`'s route is a configured tier. */
   async owns(provider: ProviderId, model: string): Promise<boolean> {
-    return (await this.pools()).has(poolKey(provider, model))
+    return this.tierFor(provider, model) !== undefined
   }
 
   /**
@@ -178,7 +116,7 @@ export class PoolAdapter extends LlmAdapter {
    * default account") and drop members with no resolvable login. Duplicates
    * collapse — an explicitly pinned account and the default may coincide.
    */
-  private async concrete(members: readonly PoolMemberRef[]): Promise<ConcretePoolMember[]> {
+  private async concrete(members: TierDefinition['members']): Promise<ConcretePoolMember[]> {
     const seen = new Set<string>()
     const resolved: ConcretePoolMember[] = []
     for (const member of members) {
@@ -205,11 +143,12 @@ export class PoolAdapter extends LlmAdapter {
   }
 
   override async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<PreparedAdapterCall> {
-    const definition = (await withAbortSignal(() => this.pools(), signal)).get(poolKey(provider, model))
-    if (definition === undefined) throw new LlmError(`unknown pool model "${model}"`, 'NO_ADAPTER')
+    signal?.throwIfAborted()
+    const tier = this.tierFor(provider, model)
+    if (tier === undefined) throw new LlmError(`unknown pool model "${model}"`, 'NO_ADAPTER')
     const resolved: LlmResolvedModelInfo[] = []
     let lastFailure: unknown
-    const members = await withAbortSignal(() => this.concrete(definition.members), signal)
+    const members = await withAbortSignal(() => this.concrete(tier.members), signal)
     const eligible: ConcretePoolMember[] = []
     for (const member of members) {
       const adapter = this.options.adapters[member.provider]
@@ -241,8 +180,7 @@ export class PoolAdapter extends LlmAdapter {
     const info: LlmResolvedModelInfo = {
       provider,
       id: model,
-      name: definition.name ?? model,
-      ...definition.description === undefined ? {} : { description: definition.description },
+      name: model,
       ...contextWindows.length > 0 ? { context: { contextWindow: Math.min(...contextWindows) } } : {},
       ...maxTokens.length > 0 ? { defaultMaxTokens: Math.min(...maxTokens) } : {},
       ...reasoning === undefined ? {} : { reasoning },
@@ -252,9 +190,10 @@ export class PoolAdapter extends LlmAdapter {
   }
 
   async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
-    const definition = (await withAbortSignal(() => this.pools(), options.signal)).get(poolKey(options.provider, options.model))
-    if (definition === undefined) throw new LlmError(`unknown pool model "${options.model}"`, 'NO_ADAPTER')
-    const members = await withAbortSignal(() => this.concrete(definition.members), options.signal)
+    options.signal?.throwIfAborted()
+    const tier = this.tierFor(options.provider, options.model)
+    if (tier === undefined) throw new LlmError(`unknown pool model "${options.model}"`, 'NO_ADAPTER')
+    const members = await withAbortSignal(() => this.concrete(tier.members), options.signal)
     yield* this.streamMembers(options, members)
   }
 

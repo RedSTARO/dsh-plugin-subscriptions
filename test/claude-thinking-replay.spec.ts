@@ -26,12 +26,12 @@ import {
 import type { AnthropicMessage, AnthropicStreamEvent, ThinkingBinding } from '../src/translate/anthropic.js'
 import type { TranslatableMessage } from '../src/translate/resolved.js'
 import { checksThinkingPrefix, claudeRequest, claudeRequestBody, withThinkingBinding } from '../src/providers/claude.js'
-import { AccountPreferencesAdapter, accountModelId } from '../src/providers/account-preferences.js'
+import { AccountPreferencesAdapter } from '../src/providers/account-preferences.js'
+import { accountModelId } from '../src/account-model-id.js'
 import { ProviderSettingsStore } from '../src/provider-settings.js'
 import { PoolAdapter } from '../src/providers/pool.js'
-import { PoolHealthRegistry } from '../src/providers/pool-health.js'
+import { accountKey, PoolHealthRegistry } from '../src/providers/pool-health.js'
 import { PoolUsageTracker } from '../src/providers/pool-usage.js'
-import { poolKey } from '../src/providers/pool-family.js'
 
 const MODEL = 'claude-opus-5-5'
 const ADAPTIVE = { type: 'adaptive', display: 'summarized' }
@@ -474,10 +474,9 @@ for (const mode of ['independent', 'pool'] as const) test(`${mode} route: signed
   }
   const raw = new Raw()
   const settings = new ProviderSettingsStore(join(dir, 'settings.json'))
-  await settings.set('claude', { accounts: { a: { independentEntry: true }, b: { independentEntry: true } } })
-  let member = 'a'
-  const pool = new PoolAdapter({ adapters: { claude: raw }, health: new PoolHealthRegistry(), usage: new PoolUsageTracker(() => undefined), strategy: 'priority', switchMargin: 2,
-    defaultAccount: async () => 'a', families: async () => new Map([[poolKey('claude', 'tier'), { members: [{ provider: 'claude', account: member, model: MODEL }] }]]), tiers: {}, onWarn: () => {} })
+  const health = new PoolHealthRegistry()
+  const pool = new PoolAdapter({ adapters: { claude: raw }, health, usage: new PoolUsageTracker(() => undefined), strategy: 'priority', switchMargin: 2,
+    defaultAccount: async () => 'a', tiers: { tier: ['a', 'b'].map(account => ({ provider: 'claude', account, model: MODEL })) }, onWarn: () => {} })
   const route = new AccountPreferencesAdapter({ provider: 'claude', adapter: raw, settings, accounts: async () => ['a', 'b'].map(key => ({ key, label: key })), pool: () => mode === 'pool' ? pool : undefined })
   const llm = new LlmRuntime(new Context())
   const dispose = llm.registerAdapter(['claude'], route)
@@ -503,7 +502,7 @@ for (const mode of ['independent', 'pool'] as const) test(`${mode} route: signed
     for await (const _ of llm.stream({ provider: 'claude', model: selected, messages: history, system: 'changed sys', tools: TOOLS })) { /* drain */ }
     assert.deepEqual(thinkingSent(), [], 'changed system prompt: not replayed')
 
-    member = 'b'; pool.invalidate()
+    health.markUnavailable(accountKey('claude', 'a'), 60_000, 'AUTH')
     const next = mode === 'pool' ? 'tier' : accountModelId('b', MODEL)
     for await (const _ of llm.stream({ provider: 'claude', model: next, messages: history, system: 'sys', tools: TOOLS })) { /* drain */ }
     assert.deepEqual(thinkingSent(), [], 'another account must not receive this signature')

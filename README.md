@@ -110,9 +110,9 @@ In DSH `0.2.1-rc.2`, the load-time check uses `engines.dsh` when declared; other
 
 DSH `0.1.x` is no longer supported. Users on that line must upgrade to a supported DSH version or retain an older compatible plugin release.
 
-### Managing accounts and pool models
+### Managing accounts and account-specific models
 
-Open **Settings → Subscriptions → provider → Manage** to edit account aliases, automatic-pool participation and model allowlists, and independent account model entries. Existing accounts continue using automatic pooling by default. Independent entries stay bound to one account and never fall back to another account when unavailable. These settings govern LLM routing, not image/video/search tool account policies. See [Account and model management](docs/account-management.md).
+Open **Settings → Subscriptions → provider → Manage** to edit account aliases. The model selector lists every account/model route separately, and each route stays bound to the selected account with no cross-account fallback. These settings govern LLM routing, not image/video/search tool account policies. See [Account and model management](docs/account-management.md).
 
 ### Refreshing model lists
 
@@ -184,13 +184,13 @@ Not logged in? The provider stays out of the picker, and requests fail with `MIS
 
 ### Multiple accounts
 
-Every provider accepts several accounts: once one is connected, the card grows an **Add account** button (Claude offers **Browser authorization** and **Import Claude Code** separately). Accounts are keyed by their identity (email / login) — re-logging the same account updates it in place, a different account appends. Browser authorization signs in whichever account the browser currently uses, so switch accounts there first (or use an incognito window with the manual code) to add a different one. The ★ default account serves the direct provider routes; pool routes use every account. A Claude account imported from Claude Code stays synced with the CLI's credential store; OAuth-added Claude accounts refresh standalone so several accounts never fight over the Keychain entry.
+Every provider accepts several accounts: once one is connected, the card grows an **Add account** button (Claude offers **Browser authorization** and **Import Claude Code** separately). Accounts are keyed by their identity (email / login) — re-logging the same account updates it in place, a different account appends. Browser authorization signs in whichever account the browser currently uses, so switch accounts there first (or use an incognito window with the manual code) to add a different one. The ★ default account serves legacy provider/model IDs and default tool routes; account-specific model entries remain bound to the selected account. A Claude account imported from Claude Code stays synced with the CLI's credential store; OAuth-added Claude accounts refresh standalone so several accounts never fight over the Keychain entry.
 
 ### Edit visible models, context windows, and tools
 
 Open **Settings → Subscriptions → provider → Edit model list**, search and select models, then **Save changes**. All discovered models are shown automatically by default. Selecting individual models, selecting all, or clearing the selection saves an explicit list; newly discovered models then stay hidden until selected. Enable automatic display again to restore discovery-driven visibility. Hidden models remain usable by existing sessions, and the editor retains the full catalog so they can be restored. Refreshing discovery preserves preferences. The dialog has one **Save changes** / **Cancel** pair: Save submits the model list together with the account settings above it, and Cancel discards both and closes the dialog.
 
-Codex models also accept a context budget in tokens; leave it blank to follow the provider. The plugin reads each account's `context_window` and `max_context_window`, caps the requested budget at that account's maximum, and uses the advertised default as the conservative ceiling when no maximum is provided. Account pools resolve each member separately and use the smallest window. This changes DSH's local history budget and compaction timing, without sending an API capacity override. Longer contexts can increase response latency.
+Codex models also accept a context budget in tokens; leave it blank to follow the provider. The plugin reads each account's `context_window` and `max_context_window`, caps the requested budget at that account's maximum, and uses the advertised default as the conservative ceiling when no maximum is provided. Each account-specific route uses the selected account's own window limit. This changes DSH's local history budget and compaction timing, without sending an API capacity override. Longer contexts can increase response latency.
 
 The same editor controls Codex Web Search and image generation, plus Grok image generation, video generation, and X search. Changes apply only to sessions created after saving; existing sessions retain their creation-time policy, including after restart. Image generation is shared: it disappears only when neither configured provider enables it, and execution never falls back to a provider disabled for that session. Claude and Copilot currently have no standalone subscription tools to configure.
 
@@ -198,11 +198,11 @@ Preferences and tool-policy history live in `~/.dsh/plugins/subscriptions/provid
 
 ### Remembered composer speed
 
-The Codex **Speed** control and `/fast` remember the last successful choice per underlying model (shared with its independent-account entries), across model switches and host restarts. These preferences live in `~/.dsh/plugins/subscriptions/model-speeds.json` (mode 0600), independently of the model editor's subagent speed defaults. Subagents still use their configured defaults unless explicitly overridden in that session. Fast routing always requires the current catalog to advertise it; a save failure leaves the previous confirmed choice unchanged. Legacy RPC callers without a model keep session-only behavior.
+The Codex **Speed** control and `/fast` remember the last successful choice per account/model route (falling back to a previously saved bare model preference until set), across model switches and host restarts. These preferences live in `~/.dsh/plugins/subscriptions/model-speeds.json` (mode 0600), independently of the model editor's subagent speed defaults. Subagents still use their configured defaults unless explicitly overridden in that session. Fast routing always requires the current catalog to advertise it; a save failure leaves the previous confirmed choice unchanged. Legacy RPC callers without a model keep session-only behavior.
 
 ### Reasoning defaults in the model editor
 
-Default reasoning effort now lives in **Edit model list**, beside each model's visibility and context settings. Apply edits with the dialog's **Save changes**, or discard unsaved edits with Cancel. Hidden models remain editable. Models without reasoning levels have no selector; **Follow provider** clears an override. Choices come from live capabilities, intersected across account-pool members. Custom pool aliases do not offer ineffective effort overrides.
+Default reasoning effort now lives in **Edit model list**, beside each model's visibility and context settings. Apply edits with the dialog's **Save changes**, or discard unsaved edits with Cancel. Hidden models remain editable. Models without reasoning levels have no selector; **Follow provider** clears an override. The editor shares overrides by wire model ID; each account route only uses efforts supported by that account. Custom multi-member tier aliases do not offer ineffective effort overrides.
 
 Existing defaults continue to load from and save to `~/.dsh/plugins/subscriptions/model-defaults.json` (mode 0600). If a save fails partway through, unfinished edits remain in the draft; the UI reports any defaults already saved and lets you retry.
 
@@ -292,34 +292,20 @@ Antigravity converts Gemini tools to `parametersJsonSchema` and Claude/GPT-OSS t
 
 Without `antigravity.baseURL`, generation and catalog/project reads try the daily endpoint, then production on a transport failure or HTTP 404/502/503/504, before returning any stream content. Explicit origins stay pinned. HTTP 400/401/403/429 and cancelled requests do not trigger endpoint fallback; onboarding is never repeated across endpoints.
 
-## Model pools
+## Account-specific model routes and explicit tiers
 
-When a provider has **two or more logged-in accounts**, the picker shows the **union** of every account's catalog (duplicates dropped). Pick `claude-sonnet-5` under Claude (or `gpt-5.4` under ChatGPT) as usual — there is no extra pool group and no new model id.
+Every connected account contributes a separate picker entry for each model in its own catalog. Duplicate models remain separate and have account-scoped IDs, allowing the model picker to show each account as its own source. Choosing an entry always sends requests through that exact account. Errors, quota exhaustion, rate limits, discovery changes, or credential failure never cause automatic fallback to another account. A legacy provider/model ID without an account namespace remains pinned to the configured default account and also does not search sibling accounts. Context limits, reasoning defaults, and Codex Fast capability checks use the selected account rather than an account-wide intersection.
 
-- **Shared models.** A model listed by ≥2 accounts failovers between them (sticky, quota-aware). Each account is discovered separately, so a Plus login is not asked to serve a Pro-only model.
-- **Account-only models.** A model listed by only one account is sent to that account. It still appears in the picker even if that account is not the default.
-- **Explicit account lists (`families`).** Replace the auto member list for one catalog model (same provider only; cross-provider members are ignored). Pin `account` or omit it for the default.
-  `account` is the stable account key shown by the `status` endpoint — an email for Claude, a login for Grok / Copilot / Antigravity. Codex keys are per workspace **and** user (`["<workspace-id>","user","<user-id>"]`), so for Codex you may instead pin the login email, or the bare workspace ID when only one user of that workspace is logged in; an ambiguous reference resolves to nothing rather than to the wrong user.
-- **Tier extras (`tiers`, optional).** Extra picker rows with heterogeneous fallbacks, listed under the first member's provider. Not created automatically.
-
-Selection is sticky per session (prompt caches survive) with two existing strategies: `priority` (first healthy member wins) and `quota_aware` (the default — each member is scored by its required burn rate, `remaining quota / time until window reset`, so a window about to reset with plenty left gets spent instead of wasted; the sticky member holds until a challenger out-scores it by `switchMargin`). Under `quota_aware`, members at 95–<100% on an applicable usage window are near-full fallbacks, still ordered by urgency. **All strategies skip members with a known applicable window at ≥100% unless that Codex account still reports remaining purchased credits.** Credit-funded accounts stay available, but only after every account that still has included quota. When every currently usable candidate is exhausted and none has remaining credits, the request stops with a quota error. The expanded usage badge shows the credit balance and warns when all displayed Codex accounts report exhaustion. After an external reset, use the account's **Settings → Subscriptions → Refresh** button (a live usage-endpoint failure cooldown still applies). This is best-effort protection based on cached telemetry, not a billing cap: unknown usage remains usable, snapshots can lag, and independent/direct-account or image/video routes are outside this model-pool guard. Before any content is delivered, an empty completion or transport failure switches to the next eligible member without starting a cooldown. Other sessions can still use the member that returned an empty completion. Quota and rate-limit failures retain their cooldown (using the provider’s retry hint or reset when available): it applies to the whole account, except for Claude’s model-scoped limits. Transient server failures cool only the failing member. Copilot exposes no usage telemetry, so it scores zero and naturally serves as the fallback of last resort.
-
-Set `pool.strategy: quota_normalized` to opt into relative pacing. It divides the remaining quota fraction by the fraction of the reported window duration left until reset (bounded between 0.001 and 1). If the duration or reset is unknown, the remaining quota fraction alone is the score; the plugin never guesses a duration from time left. The same 95% fallback, 100% exclusion (unless remaining Codex credits are reported) and session stickiness apply. Set it back to `quota_aware` or remove the setting to restore the default ranking.
+Automatic account pools and configured `families` for chat models are disabled. Old `pool.autoAccounts`, `autoFamilies`, and `families` configuration keys remain accepted for migration compatibility; `families` is ignored and warns on startup. Explicit `tiers` still provide extra picker rows where the user intentionally configures a list of members. Existing tier member restrictions (`poolEnabled`, `poolModels`) still apply to those aliases; avoid adding several accounts for one model when per-account isolation is desired. Image account scheduling continues to use its existing `pool.enabled` and legacy auto-account configuration independently of chat model routes.
 
 ```yaml
 - id: llm-subscriptions
   name: dsh-plugin-subscriptions
   config:
     pool:
-      enabled: true                   # default; needs ≥2 accounts of one provider
-      strategy: quota_aware           # or priority / quota_normalized
-      switchMargin: 2                 # hysteresis factor for quota_aware
-      autoAccounts: true              # pool each catalog model across that provider's accounts
-      families:                       # explicit account list for one catalog model (same provider)
-        claude-sonnet-5:
-          - { provider: claude, model: claude-sonnet-5 }                   # default account
-          - { provider: claude, account: bob@example.com, model: claude-sonnet-5 }
-      tiers:                          # optional extra picker rows
+      enabled: true                   # also controls explicitly configured tiers and image scheduling
+      autoAccounts: true              # legacy image scheduling option; not used for chat routes
+      tiers:                          # optional explicit multi-member alias
         smart:
           - { provider: claude, model: claude-sonnet-5 }
           - { provider: codex, model: gpt-5.6-sol }
@@ -328,15 +314,15 @@ Set `pool.strategy: quota_normalized` to opt into relative pacing. It divides th
 
 ### Waiting out a rate-limit window
 
-A subscription plan is rate-limit shaped by design — a 5-hour session window, a weekly one, and on some plans a per-model weekly one — so a 429 is not a dead end: the window reopens at a time the provider discloses. Each route reads that reset off its own 429 and turns it into that account's pool cooldown (see Model pools above) instead of a fixed 5-minute guess.
+A subscription plan is rate-limit shaped by design — a 5-hour session window, a weekly one, and on some plans a per-model weekly one — so a 429 is not a dead end: the window reopens at a time the provider discloses. Each route reads that reset off its own 429 so the host can wait on the reported window instead of a fixed 5-minute guess.
 
-Only a signal that names the window which actually rejected the request is read: Anthropic's `anthropic-ratelimit-unified-reset`, the seconds Codex puts on a `usage_limit_reached` rejection, the delay xAI names in the error body, or a plain `retry-after`. The per-bucket rollover snapshots (`anthropic-ratelimit-{requests,tokens,…}-reset`, `x-codex-*-reset-after-seconds`, `x-ratelimit-reset-*`) ride every response and cannot say which bucket refused — the earliest is usually one that still had room — so a 429 carrying nothing else is logged through the plugin's warning sink, naming the headers and the head of the body, rather than parking the turn (or the pool cooldown) on a guess.
+Only a signal that names the window which actually rejected the request is read: Anthropic's `anthropic-ratelimit-unified-reset`, the seconds Codex puts on a `usage_limit_reached` rejection, the delay xAI names in the error body, or a plain `retry-after`. The per-bucket rollover snapshots (`anthropic-ratelimit-{requests,tokens,…}-reset`, `x-codex-*-reset-after-seconds`, `x-ratelimit-reset-*`) ride every response and cannot say which bucket refused — the earliest is usually one that still had room — so a 429 carrying nothing else is logged through the plugin's warning sink, naming the headers and the head of the body, rather than parking the turn on a guess.
 
 Reading is confined to a 429. Every other failure keeps its short local backoff: those same headers ride a transient 500 too, and honouring them there would hold a turn for the rest of the window over an overload that clears in a second.
 
-With a pool, this is what actually does the waiting: a 429'd account is parked until its own disclosed reset and the request fails over to another account of the same provider immediately — no wait, no lost turn. Only once **every** account (the whole pool) is cooling down does the adapter report a `RATE_LIMIT` carrying the pool's *earliest* reset as the wait to take. With a single account (no pool, or a provider with only one login), that same disclosed reset is reported directly.
+For an account-specific route, a 429 stays with the selected account; it never retries through another login. The adapter reports only the provider's disclosed reset, allowing an enabled retry handler to wait on that exact route. Explicitly configured multi-member tiers retain their opt-in pool behavior.
 
-Waiting on that reported delay is executed by [`@deepseek-ai/dsh-llm-retry`](https://www.npmjs.com/package/@deepseek-ai/dsh-llm-retry), which every route's retry policy is written for: add it to the composition, or nothing waits and a closed window fails the turn as before (falling back to whichever other pool accounts are healthy, if any).
+Waiting on that reported delay is executed by [`@deepseek-ai/dsh-llm-retry`](https://www.npmjs.com/package/@deepseek-ai/dsh-llm-retry), which every route's retry policy is written for: add it to the composition, or nothing waits and a closed window fails the turn as before. Account-specific routes still remain bound to their chosen login.
 
 ```yaml
 - name: '@deepseek-ai/dsh-llm-retry'

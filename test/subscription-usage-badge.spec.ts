@@ -4,6 +4,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { registerHooks } from 'node:module'
 import { PartialArguments } from '@deepseek-ai/dsh-util-values'
+import { accountModelId } from '../src/account-model-id.js'
 // The host primitives ship CSS modules; Node needs only their empty class map
 // for these pure-logic / server-render tests, not a browser stylesheet loader.
 const css = registerHooks({ load(url, context, nextLoad) {
@@ -141,6 +142,7 @@ test('native shared account panel follows used/remaining quota display mode desp
 test('Antigravity compact readout selects exact current model, not the entire catalog', () => {
   const d = display('antigravity', [...windows, { kind: 'weekly', scope: 'gemini-model-59', usedPercent: 81 }])
   assert.equal(compactSegment(d, 'gemini-model-59'), 'Antigravity · 81% used / 59% used')
+  assert.equal(compactSegment(d, accountModelId('a', 'gemini-model-59')), 'Antigravity · 81% used / 59% used')
   assert.equal(compactSegment(d), 'Antigravity · 60 model quotas')
   assert.equal(compactSegment(d, 'missing'), 'Antigravity · Current model quota unavailable')
   assert.ok(compactSegment(d, 'gemini-model-1').length < 90)

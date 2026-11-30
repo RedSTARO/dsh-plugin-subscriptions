@@ -25,7 +25,6 @@ import { CopilotAdapter, fetchCopilotModels } from '../src/providers/copilot.js'
 import { ModelCatalogCache } from '../src/providers/common.js'
 import { AccountTokenManager } from '../src/providers/accounts.js'
 import { PoolAdapter } from '../src/providers/pool.js'
-import { poolKey } from '../src/providers/pool-family.js'
 import { PoolHealthRegistry } from '../src/providers/pool-health.js'
 import { PoolUsageTracker } from '../src/providers/pool-usage.js'
 import type { CatalogPersistence, CatalogSnapshot, FetchFn } from '../src/providers/common.js'
@@ -117,11 +116,11 @@ test('Codex pool budgets intersect per-account limits and mixed-provider members
     discovery: false, tokens: memoryAccounts({ pro: claudeSession }), streamIdleTimeoutMs: 1000 })
   const pool = new PoolAdapter({
     adapters: { codex, claude }, health: new PoolHealthRegistry(), usage: new PoolUsageTracker(() => undefined),
-    strategy: 'priority', switchMargin: 2, defaultAccount: async () => 'pro', tiers: {}, onWarn: () => {},
-    families: async () => new Map([
-      [poolKey('codex', 'm'), { members: [{ provider: 'codex', model: 'm', account: 'pro' }, { provider: 'codex', model: 'm', account: 'plus' }] }],
-      [poolKey('codex', 'tier'), { members: [{ provider: 'codex', model: 'm', account: 'pro' }, { provider: 'claude', model: 'other', account: 'pro' }], extra: true }],
-    ]),
+    strategy: 'priority', switchMargin: 2, defaultAccount: async () => 'pro', onWarn: () => {},
+    tiers: {
+      m: [{ provider: 'codex', model: 'm', account: 'pro' }, { provider: 'codex', model: 'm', account: 'plus' }],
+      tier: [{ provider: 'codex', model: 'm', account: 'pro' }, { provider: 'claude', model: 'other', account: 'pro' }],
+    },
   })
   const pooled = await pool.resolveModel('codex', 'm')
   assert.equal(pooled.context?.contextWindow, 300000)

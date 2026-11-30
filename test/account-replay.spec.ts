@@ -6,13 +6,13 @@ import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { LlmAdapter, LlmRuntime, MessageId } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, Message, StreamChunk } from '@deepseek-ai/dsh-llm'
-import { AccountPreferencesAdapter, accountModelId } from '../src/providers/account-preferences.js'
+import { AccountPreferencesAdapter } from '../src/providers/account-preferences.js'
+import { accountModelId } from '../src/account-model-id.js'
 import { ProviderSettingsStore } from '../src/provider-settings.js'
 import { AntigravityStreamTranslator, toAntigravityContents } from '../src/translate/antigravity.js'
 import { PoolAdapter } from '../src/providers/pool.js'
-import { PoolHealthRegistry } from '../src/providers/pool-health.js'
+import { accountKey, PoolHealthRegistry } from '../src/providers/pool-health.js'
 import { PoolUsageTracker } from '../src/providers/pool-usage.js'
-import { poolKey } from '../src/providers/pool-family.js'
 
 for (const mode of ['independent', 'pool'] as const) test(`${mode} routes retain signed replay only for the originating account and model`, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'account-replay-'))
@@ -33,10 +33,9 @@ for (const mode of ['independent', 'pool'] as const) test(`${mode} routes retain
   }
   const raw = new Raw()
   const settings = new ProviderSettingsStore(join(dir, 'settings.json'))
-  await settings.set('antigravity', { accounts: { a: { independentEntry: true }, b: { independentEntry: true } } })
-  let member = 'a'
-  const pool = new PoolAdapter({ adapters: { antigravity: raw }, health: new PoolHealthRegistry(), usage: new PoolUsageTracker(() => undefined), strategy: 'priority', switchMargin: 2,
-    defaultAccount: async () => 'a', families: async () => new Map([[poolKey('antigravity', 'tier'), { members: [{ provider: 'antigravity', account: member, model }] }]]), tiers: {}, onWarn: () => {} })
+  const health = new PoolHealthRegistry()
+  const pool = new PoolAdapter({ adapters: { antigravity: raw }, health, usage: new PoolUsageTracker(() => undefined), strategy: 'priority', switchMargin: 2,
+    defaultAccount: async () => 'a', tiers: { tier: ['a', 'b'].map(account => ({ provider: 'antigravity', account, model })) }, onWarn: () => {} })
   const route = new AccountPreferencesAdapter({ provider: 'antigravity', adapter: raw, settings, accounts: async () => ['a', 'b'].map(key => ({ key, label: key })), pool: () => mode === 'pool' ? pool : undefined })
   const llm = new LlmRuntime(new Context())
   const dispose = llm.registerAdapter(['antigravity'], route)
@@ -54,7 +53,7 @@ for (const mode of ['independent', 'pool'] as const) test(`${mode} routes retain
     const saved = structuredClone(history)
     for await (const _ of llm.stream({ provider: 'antigravity', model: selected, messages: history })) { /* drain */ }
     assert.ok(wire.some(message => message.parts.some(part => part.thoughtSignature === 'signature-a')), 'same route must preserve signed thinking')
-    member = 'b'; pool.invalidate()
+    health.markUnavailable(accountKey('antigravity', 'a'), 60_000, 'AUTH')
     const next = mode === 'pool' ? 'tier' : accountModelId('b', model)
     for await (const _ of llm.stream({ provider: 'antigravity', model: next, messages: history })) { /* drain */ }
     assert.equal(wire.some(message => message.parts.some(part => part.thoughtSignature === 'signature-a')), false, 'different account must not inherit private replay')

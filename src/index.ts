@@ -14,7 +14,6 @@ import type {
   AdapterRegistrationHandle,
   GenerateOptions,
   LlmAdapter,
-  LlmModelInfo,
   LlmResolvedModelInfo,
 } from '@deepseek-ai/dsh-llm'
 // Type-only: activates the `ctx.tools` Context merge for the inject block.
@@ -80,12 +79,12 @@ import type { CliVersion, NpmCliVersionCache } from './providers/npm-cli-version
 import { CodexClientVersionCache } from './providers/codex-client-version.js'
 import { CodexWebSearchProvider } from './providers/codex-search.js'
 import { PoolAdapter } from './providers/pool.js'
-import { AccountPreferencesAdapter, accountAllowsPool, accountModelId, parseAccountModelId } from './providers/account-preferences.js'
+import { AccountPreferencesAdapter } from './providers/account-preferences.js'
+import { ACCOUNT_MODEL_PREFIX, accountModelId, parseAccountModelId } from './account-model-id.js'
 export type { AccountPreferences, ProviderPreferences } from './provider-settings.js'
 import { ImageAccountPool } from './providers/image-pool.js'
 import { registerWithAlias } from './tools/registration.js'
-import { buildAccountPools, poolKey } from './providers/pool-family.js'
-import type { PoolDefinition, PoolMemberRef } from './providers/pool-family.js'
+import type { PoolMemberRef } from './providers/pool-family.js'
 import { PoolHealthRegistry } from './providers/pool-health.js'
 import { PoolUsageTracker } from './providers/pool-usage.js'
 import {
@@ -200,19 +199,19 @@ export interface Config {
     /** Google OAuth client secret, when required by the client registration. */
     clientSecret?: string
   }
-  /** Same-subscription account pools (and optional extra tier models). */
+  /** Optional configured model tiers and image-account scheduling. */
   pool?: {
-    /** Enable account pooling (default true; needs ≥2 accounts of one provider). */
+    /** Enable configured tiers and image-account scheduling (default true). */
     enabled?: boolean
     /** Member selection: plain priority failover, or quota-aware urgency scheduling. */
     strategy?: 'priority' | 'quota_aware' | 'quota_normalized'
     /** A challenger must out-score the sticky member by this factor to take over (default 2). */
     switchMargin?: number
-    /** Auto-pool every catalog model across a provider's logged-in accounts (default true). */
+    /** Legacy option for image-account scheduling; has no effect on chat routes. */
     autoAccounts?: boolean
-    /** @deprecated Use {@link autoAccounts}. */
+    /** @deprecated Legacy image option; has no effect on chat routes. */
     autoFamilies?: boolean
-    /** Explicit account lists for one catalog model (same provider); replaces the auto pool. */
+    /** @deprecated Chat model families are ignored; use account-specific model entries. */
     families?: Record<string, PoolMemberRef[]>
     /** Extra picker entries with heterogeneous fallbacks, listed under the first member's provider. */
     tiers?: Record<string, PoolMemberRef[]>
@@ -263,7 +262,7 @@ export const Config: z<Config> = z.object({
     enabled: z.boolean().default(true),
     strategy: z.union(['priority', 'quota_aware', 'quota_normalized']).default('quota_aware'),
     switchMargin: z.number().min(1).default(2),
-    autoAccounts: z.boolean().default(true),
+    autoAccounts: z.boolean(),
     autoFamilies: z.boolean(),
     families: z.dict(z.array(poolMemberSchema)),
     tiers: z.dict(z.array(poolMemberSchema)),
@@ -793,7 +792,6 @@ export function apply(ctx: Context, config: Config): void {
     onWarn,
   })
   const catalogChanged = (): void => {
-    poolAdapter?.invalidate()
     for (const [route, handle] of handles) handle.replace([route])
   }
   const authChanged = (provider: ProviderId, account?: string): void => {
@@ -805,7 +803,6 @@ export function apply(ctx: Context, config: Config): void {
     adapters.get(provider)?.clearAccountCatalog(account)
     poolHealth?.clear(provider, account)
     poolUsage?.invalidate(provider, account)
-    poolAdapter?.invalidate()
     // Pool membership follows the accounts: re-announce every route so the
     // picker re-queries (the changed provider's own catalog may shift too).
     for (const [route, handle] of handles) handle.replace([route])
@@ -827,18 +824,16 @@ export function apply(ctx: Context, config: Config): void {
   const modelSpeeds = new ModelSpeeds()
   const speedBySession = new Map<string, SpeedTier>()
   const speedBySessionModel = new Map<string, Map<string, SpeedTier>>()
-  const selectedSpeed = (sessionId: string, model?: string): SpeedTier => {
-    if (model !== undefined) model = parseAccountModelId(model)?.model ?? model
-    const explicit = (model === undefined ? undefined : speedBySessionModel.get(sessionId)?.get(model))
+  const selectedSpeed = (sessionId: string, routeId?: string): SpeedTier => {
+    const explicit = (routeId === undefined ? undefined : speedBySessionModel.get(sessionId)?.get(routeId))
       ?? speedBySession.get(sessionId)
     if (explicit !== undefined) return explicit
-    // The request itself carries no subagent flag. The live registry exposes
-    // durable origin metadata for spawn, fork, and resumed subagents alike.
+    if (routeId === undefined) return 'standard'
+    const model = parseAccountModelId(routeId)?.model ?? routeId
+    // Subagent defaults still belong to the underlying model, not the account.
     const agent = ctx.get('agents')?.get(sessionId as NonNullable<GenerateOptions['sessionId']>)
-    if (model !== undefined && agent?.session.header.origin === 'subagent') {
-      return preferences.subagentSpeed(parseAccountModelId(model)?.model ?? model)
-    }
-    return model === undefined ? 'standard' : modelSpeeds.get(model) ?? 'standard'
+    if (agent?.session.header.origin === 'subagent') return preferences.subagentSpeed(model)
+    return modelSpeeds.get(routeId) ?? modelSpeeds.get(model) ?? 'standard'
   }
   let codexAdapter: CodexAdapter | undefined
   // Dropped on every copilot auth transition so replay state (captured
@@ -880,8 +875,7 @@ export function apply(ctx: Context, config: Config): void {
             return { ...usage, resetCreditsError: message }
           }
         }
-        let adapter!: CodexAdapter
-        adapter = new CodexAdapter({
+        const adapter = new CodexAdapter({
           ...config.codexClientVersion === undefined ? {} : { clientVersion: config.codexClientVersion },
           resolveClientVersion: () => codexVersion.resolve(),
           models: catalog.codex,
@@ -901,10 +895,7 @@ export function apply(ctx: Context, config: Config): void {
           defaultContextWindow: () => preferences.get('codex').contextWindow,
           defaultMaxTokens: () => preferences.get('codex').defaultMaxTokens,
           pool: () => poolAdapter,
-          speedFor: (sessionId: string | undefined, model: string): boolean | Promise<boolean> =>
-            sessionId !== undefined
-            && selectedSpeed(sessionId, model) === 'fast'
-            && adapter.supportsFastTier(model),
+          speedFor: (sessionId, routeId) => sessionId !== undefined && selectedSpeed(sessionId, routeId) === 'fast',
         })
         codexAdapter = adapter
         adapters.set('codex', adapter)
@@ -1057,93 +1048,21 @@ export function apply(ctx: Context, config: Config): void {
     }
   }
 
-  // Same-subscription account pools: a catalog model with ≥2 accounts of
-  // that provider is served through the pool (same id, same picker group).
-  // Configured tiers are extra picker rows. Built whenever enabled; a
-  // provider with fewer than two accounts simply has nothing to pool.
+  // Only explicitly configured aliases may pool chat requests.
   const poolConfig = config.pool
-  const autoAccounts = poolConfig?.autoAccounts ?? poolConfig?.autoFamilies ?? true
-  if (poolConfig?.enabled !== false && adapters.size >= 1) {
-    // Every poll gets a hard timeout: a cold usage cache AWAITS the first
-    // fetch during member selection, and a hanging usage endpoint must
-    // degrade the strategy (zero urgency), not stall the user's request.
-    // Copilot has no usage endpoint, so its accounts resolve no fetcher and
-    // score zero urgency — the natural last resort.
-    const fetcherFor = (provider: ProviderId, account: string): (() => Promise<ProviderUsage>) | undefined => {
-      switch (provider) {
-        case 'codex': {
-          // Settings reads the pool cache too: use the complete usage fetcher
-          // so reset credits (and optional lookup errors) survive this path.
-          const fetcher = usageFetchers.codex
-          return fetcher === undefined ? undefined : () =>
-            fetcher(account, AbortSignal.timeout(POOL_USAGE_TIMEOUT_MS))
-        }
-        case 'claude': {
-          const tokens = claudeTokens
-          return tokens === undefined ? undefined : async () =>
-            fetchClaudeUsage(
-              await tokens.session(account),
-              proxiedFetch,
-              AbortSignal.timeout(POOL_USAGE_TIMEOUT_MS),
-              () => claudeVersion.resolve(),
-            )
-        }
-        case 'grok': {
-          const tokens = grokTokens
-          return tokens === undefined ? undefined : async () =>
-            fetchGrokUsage(await tokens.session(account), proxiedFetch, AbortSignal.timeout(POOL_USAGE_TIMEOUT_MS))
-        }
-        case 'antigravity': {
-          const tokens = accountTokens.get('antigravity')
-          return tokens === undefined ? undefined : async () => fetchAntigravityUsage(
-            await tokens.session(account) as AntigravitySession, config.antigravity, proxiedFetch,
-            AbortSignal.timeout(POOL_USAGE_TIMEOUT_MS),
-          )
-        }
-        case 'copilot':
-          return undefined
-      }
-    }
+  if (Object.keys(poolConfig?.families ?? {}).length > 0) {
+    onWarn('pool.families is ignored; choose an account-specific model entry or configure an explicit tier alias')
+  }
+  const tiers = poolConfig?.tiers ?? {}
+  // Settings still needs cached usage and failure cooldowns without any tiers.
+  if (poolConfig?.enabled !== false && adapters.size > 0) {
+    poolUsage = new PoolUsageTracker((provider, account) => {
+      const fetcher = usageFetchers[provider]
+      return fetcher === undefined ? undefined : () => fetcher(account, AbortSignal.timeout(POOL_USAGE_TIMEOUT_MS))
+    })
+  }
+  if (poolUsage !== undefined && Object.keys(tiers).length > 0) {
     poolHealth = new PoolHealthRegistry()
-    poolUsage = new PoolUsageTracker(fetcherFor)
-    const families = async (): Promise<Map<string, PoolDefinition>> => {
-      const pools = new Map<string, PoolDefinition>()
-      if (autoAccounts) {
-        // Discover each account's catalog separately: a model only pools the
-        // accounts that actually list it (Plus is not asked to serve Pro-only
-        // models). A hang or discovery failure sits that account out.
-        const sources: Parameters<typeof buildAccountPools>[0] = {}
-        await Promise.all([...adapters].map(async ([provider, adapter]) => {
-          try {
-            const accounts = (await accountTokens.get(provider)?.list() ?? []).map(entry => entry.key)
-            if (accounts.length === 0) return
-            const catalogs = (await Promise.all(accounts.map(async account => {
-              const models = await withTimeout(
-                signal => adapter.listOwnModels(provider, account, signal, true),
-                POOL_USAGE_TIMEOUT_MS,
-              )
-              const settings = preferences.get(provider).accounts
-              const policy = settings && Object.hasOwn(settings, account) ? settings[account] : undefined
-              return models === undefined ? undefined : { account, models: models.filter(model => accountAllowsPool(policy, model.id)) }
-            }))).filter(entry => entry !== undefined)
-            if (catalogs.length > 0) sources[provider] = { catalogs }
-          } catch {
-            // Discovery failures are already reported by the owning adapter.
-          }
-        }))
-        for (const [key, definition] of buildAccountPools(sources)) pools.set(key, definition)
-      }
-      for (const [id, members] of Object.entries(poolConfig?.families ?? {})) {
-        if (members.length === 0) continue
-        const owner = members[0].provider
-        const kept = members.filter(member => member.provider === owner)
-        if (kept.length < members.length) {
-          onWarn(`pool "${id}": cross-provider members are ignored; only ${owner} accounts are pooled`)
-        }
-        pools.set(poolKey(owner, id), { members: kept })
-      }
-      return pools
-    }
     poolAdapter = new PoolAdapter({
       adapters: Object.fromEntries(memberAdapters),
       health: poolHealth,
@@ -1152,34 +1071,27 @@ export function apply(ctx: Context, config: Config): void {
       switchMargin: poolConfig?.switchMargin ?? 2,
       defaultAccount: provider => accountTokens.get(provider)?.defaultAccount() ?? Promise.resolve(undefined),
       resolveAccount: (provider, account) => accountTokens.get(provider)?.resolveAccount(account) ?? Promise.resolve(account),
-      families,
-      tiers: poolConfig?.tiers ?? {},
+      tiers,
       onWarn,
     })
   }
 
-  // Keep the full catalog for the editor and routing; filter only picker enumeration.
-  const fullCatalogs = new Map<ProviderId, (provider: string) => Promise<readonly LlmModelInfo[]>>()
-  for (const [provider, adapter] of adapters) {
-    const list = adapter.listModels.bind(adapter)
-    fullCatalogs.set(provider, list)
-    adapter.listModels = async route => (await list(route)).filter(model => preferences.visible(provider, model.id))
-  }
-
   const speed: SpeedController = {
     async speed(sessionId, model) {
-      const fastModels = await codexAdapter?.fastCapableModels() ?? []
-      const accountPreferences = preferences.get('codex').accounts
-      for (const { key } of await codexTokens?.list() ?? []) {
-        if (!accountPreferences || !Object.hasOwn(accountPreferences, key) || accountPreferences[key].independentEntry !== true) continue
-        for (const model of [...fastModels]) {
-          if (parseAccountModelId(model)) continue
-          if (await codexAdapter?.supportsFastTier(model, key)) fastModels.push(accountModelId(key, model))
-        }
-      }
+      const accounts = await codexTokens?.list() ?? []
+      const catalogs = await Promise.all(accounts.map(async ({ key }) => ({
+        key, models: await codexAdapter?.fastCapableModels(key) ?? [],
+      })))
+      const tierIds = new Set((await poolAdapter?.modelsForProvider('codex') ?? []).map(tier => tier.id))
+      // Old bare routes use only the default account; their Fast flag must too.
+      const legacy = (catalogs[0]?.models ?? []).filter(id => !tierIds.has(id))
+      const fastModels = new Set([
+        ...legacy,
+        ...catalogs.flatMap(({ key, models }) => models.map(id => accountModelId(key, id))),
+      ])
       return {
-        tier: model !== undefined && !fastModels.includes(model) ? 'standard' : selectedSpeed(sessionId, model),
-        fastModels,
+        tier: model !== undefined && !fastModels.has(model) ? 'standard' : selectedSpeed(sessionId, model),
+        fastModels: [...fastModels],
       }
     },
     async setSpeed(sessionId, tier, model) {
@@ -1187,7 +1099,9 @@ export function apply(ctx: Context, config: Config): void {
         speedBySession.set(sessionId, tier)
         return
       }
-      model = parseAccountModelId(model)?.model ?? model
+      if (model.startsWith(ACCOUNT_MODEL_PREFIX) && parseAccountModelId(model) === undefined) {
+        throw new BadRequest('invalid account model id')
+      }
       await modelSpeeds.set(model, tier)
       const choices = speedBySessionModel.get(sessionId) ?? new Map<string, SpeedTier>()
       choices.set(model, tier)
@@ -1206,7 +1120,6 @@ export function apply(ctx: Context, config: Config): void {
         // This is not an auth transition: retain health, usage and Copilot
         // reasoning replay, but bypass every account's discovery cache.
         for (const adapter of adapters.values()) adapter.clearAccountCatalog()
-        poolAdapter?.invalidate()
         for (const [route, handle] of handles) handle.replace([route])
       }
       const visible = new Set((await ctx.llm.listProviders()).map(provider => provider.id))
@@ -1233,7 +1146,9 @@ export function apply(ctx: Context, config: Config): void {
         }
         const views: ModelDefaultView[] = []
         for (const model of models) {
-          if (tierIds.has(model.id) || parseAccountModelId(model.id)) continue
+          if (tierIds.has(model.id)) continue
+          const accountRoute = parseAccountModelId(model.id)
+          const routeModel = accountRoute?.model ?? model.id
           let info: LlmResolvedModelInfo | undefined
           try {
             info = await ctx.llm.resolveModelInfo(provider, model.id)
@@ -1243,7 +1158,7 @@ export function apply(ctx: Context, config: Config): void {
           if (info === undefined) continue
           // `defaultEffortOf` rather than a bare index: model ids are catalog
           // data, and an id like `toString` would otherwise inherit a function.
-          const override = defaultEffortOf(provider, model.id)
+          const override = defaultEffortOf(provider, routeModel)
           views.push({
             id: model.id,
             name: model.name,
@@ -1255,7 +1170,10 @@ export function apply(ctx: Context, config: Config): void {
       }
       return catalog
     },
-    async set(provider, model, effort) {
+    async set(provider, routeId, effort) {
+      const accountRoute = parseAccountModelId(routeId)
+      const model = accountRoute?.model ?? routeId
+      // Account model IDs are aliases; defaults are shared per underlying provider/model.
       // Garbage in, garbage out: accept only levels the model's own catalog
       // actually advertises (clearing with `undefined` always passes). A value
       // from elsewhere — a hand-edited store file — would otherwise ride on
@@ -1264,7 +1182,8 @@ export function apply(ctx: Context, config: Config): void {
       if (effort !== undefined) {
         let info: LlmResolvedModelInfo | undefined
         try {
-          info = await ctx.llm.resolveModelInfo(provider, model)
+          const target = accountRoute === undefined ? model : routeId
+          info = await ctx.llm.resolveModelInfo(provider, target)
         } catch {
           // Fall through when the catalog is unavailable: rejecting the save
           // here would make every write fail during an outage.
@@ -1318,10 +1237,9 @@ export function apply(ctx: Context, config: Config): void {
         if (provider === 'codex') codexVersion.invalidate()
         if (provider === 'claude') claudeVersion.invalidate()
         adapter.clearAccountCatalog()
-        poolAdapter?.invalidate()
       }
-      const models = await fullCatalogs.get(provider)!(provider)
-      // Enumerate each account once, with the same bounds used by pool discovery.
+      // Model preferences in this editor are shared per wire ID, not per picker account route.
+      const models = await adapter.listModels(provider)
       const accounts = await accountTokens.get(provider)?.list() ?? []
       const accountCatalogs = await Promise.all(accounts.map(async account => ({
         account: account.key,
@@ -1331,12 +1249,11 @@ export function apply(ctx: Context, config: Config): void {
       const fastModels = new Set(provider === 'codex' ? await codexAdapter?.fastCapableModels() ?? [] : [])
       const rows = await Promise.all(models.map(async model => {
         const contexts: { default: number; max: number }[] = []
-        if (provider === 'codex' && codexAdapter) {
+        if (provider === 'codex' && codexAdapter && !tierIds.has(model.id)) {
           for (const account of accountCatalogs) {
-            if (account.models?.some(entry => entry.id === model.id)) {
-              const limits = await codexAdapter.contextLimits(model.id, account.account).catch(() => undefined)
-              if (limits) contexts.push(limits)
-            }
+            if (!account.models?.some(entry => entry.id === model.id)) continue
+            const limits = await codexAdapter.contextLimits(model.id, account.account).catch(() => undefined)
+            if (limits) contexts.push(limits)
           }
         }
         // A model with unavailable capabilities can still be hidden or restored.
@@ -1372,7 +1289,6 @@ export function apply(ctx: Context, config: Config): void {
         throw new BadRequest(error instanceof Error ? error.message : String(error))
       }
       await preferences.set(provider, validated)
-      poolAdapter?.invalidate()
       for (const [route, handle] of handles) handle.replace([route])
     },
   })

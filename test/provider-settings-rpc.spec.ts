@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { LlmRuntime, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import { Context } from '@deepseek-ai/cordis'
 import type { AccountAwareAdapter } from '../src/providers/accounts.js'
+import { accountModelId } from '../src/account-model-id.js'
 import { CodexAdapter } from '../src/providers/codex.js'
 import { saveAccountSession } from '../src/auth/store.js'
 import * as plugin from '../src/index.js'
@@ -42,7 +43,7 @@ test('provider settings RPC edits picker visibility without losing the editor ca
     await saveAccountSession('codex', 'account', { accessToken: 'token', refreshToken: 'refresh', expiresAt: Date.now() + 3600_000, accountId: 'account', idToken: '' })
     const call = (endpoint: string, payload: unknown) => connection.handler(endpoint, payload, new AbortController().signal)
     assert.equal((await call('setProviderSettings', { provider: 'codex', settings: { visibleModels: ['m1'], tools: { image_generate: false, web_search: false } } })).ok, true)
-    assert.deepEqual((await adapters.get('codex')!.listModels('codex')).map(model => model.id), ['m1'])
+    assert.deepEqual((await adapters.get('codex')!.listModels('codex')).map(model => model.id), [accountModelId('account', 'm1')])
     assert.equal((await adapters.get('codex')!.resolveModel('codex', 'm2')).id, 'm2')
     unavailable = true
     const catalog = await call('providerSettings', { provider: 'codex', force: true })
@@ -66,7 +67,7 @@ test('provider settings RPC edits picker visibility without losing the editor ca
     assert.ok(status.ok)
     assert.equal((status.value as { providers: { codex: { displayName?: string } } }).providers.codex.displayName, '我的 Codex')
     assert.equal(llm.listProviders().find(provider => provider.id === 'codex')?.name, '我的 Codex')
-    assert.equal((await adapters.get('codex')!.listModels('codex'))[0].name, '主力模型')
+    assert.equal((await adapters.get('codex')!.listModels('codex'))[0].name, 'account · 主力模型')
     const fresh = await call('providerSettings', { provider: 'codex', force: true })
     assert.ok(fresh.ok)
     assert.equal((fresh.value as { settings: { displayName: string } }).settings.displayName, '我的 Codex')
@@ -173,7 +174,7 @@ test('Antigravity registers the real multi-account adapter with provider setting
     assert.deepEqual(llm.listProviders(), [{ id: 'antigravity', name: 'Google Antigravity' }])
     assert.deepEqual((await listAccounts('antigravity')).map(entry => entry.key), ['alice', 'bob'])
     const adapter = adapters.get('antigravity')!
-    assert.deepEqual((await adapter.listModels('antigravity')).map(model => model.id), ['m1', 'm2'])
+    assert.deepEqual((await adapter.listModels('antigravity')).map(model => model.id), ['alice', 'bob'].flatMap(key => ['m1', 'm2'].map(id => accountModelId(key, id))))
     const call = (endpoint: string, payload: unknown) => connection.handler(endpoint, payload, new AbortController().signal)
     const catalog = await call('providerSettings', { provider: 'antigravity', force: true })
     assert.ok(catalog.ok)
@@ -182,7 +183,7 @@ test('Antigravity registers the real multi-account adapter with provider setting
     assert.deepEqual((catalog.value as { accounts: unknown[] }).accounts, ['alice', 'bob'].map(key => ({ key, label: key, models: [{ id: 'm1', name: 'm1' }, { id: 'm2', name: 'm2' }] })))
     assert.equal((await call('setProviderSettings', { provider: 'antigravity', settings: { displayName: 'Qwen', visibleModels: ['m2'] } })).ok, true)
     assert.deepEqual(llm.listProviders(), [{ id: 'antigravity', name: 'Qwen' }])
-    assert.deepEqual((await adapter.listModels('antigravity')).map(model => model.id), ['m2'])
+    assert.deepEqual((await adapter.listModels('antigravity')).map(model => model.id), ['alice', 'bob'].map(key => accountModelId(key, 'm2')))
     // Status carries local visibility without fetching a catalog. Closing the
     // manager refreshes status, so the usage panel can re-filter cached quotas.
     const originalList = adapter.listOwnModels
@@ -236,7 +237,7 @@ test('Antigravity cached roster remains available immediately after clearing and
     assert.ok((await call('setProviderSettings', { provider: 'antigravity', settings: { visibleModels: [] } })).ok)
     assert.deepEqual(await adapters.get('antigravity')!.listModels('antigravity'), [])
     assert.ok((await call('setProviderSettings', { provider: 'antigravity', settings: { visibleModels: ids } })).ok)
-    assert.deepEqual((await adapters.get('antigravity')!.listModels('antigravity')).map(model => model.id), ids)
+    assert.deepEqual((await adapters.get('antigravity')!.listModels('antigravity')).map(model => model.id), ids.map(id => accountModelId('fixture', id)))
   } finally {
     await runtime?.dispose()
     if (previous === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = previous

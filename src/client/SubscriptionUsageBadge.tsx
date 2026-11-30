@@ -24,6 +24,7 @@
  * 'settings.subscriptions' namespace.
  */
 import { antigravityQuotaApplies, antigravityQuotaScope } from '../antigravity-model-id.js'
+import { parseAccountModelId } from '../account-model-id.js'
 import { AntigravityQuotaSummary } from './AntigravityQuotaSummary.js'
 import { creditBalanceText, quotaPercent, quotaText, quotaUnavailableText, UsageFreshness, useQuotaClock } from './quota-display.js'
 import { readUsageCache, subscribeUsage, failUsage } from './usage-cache.js'
@@ -237,9 +238,10 @@ export function compactSegment(d: ProviderUsageDisplay, model?: string, t: Trans
   const windows = account.windows
   if (windows.length === 0) return `${d.name} · ${quotaUnavailableText(account.usage, account.loadFailed === true, t) ?? t('usageNoVisibleModels')}`
   if (d.provider === 'antigravity') {
-    const matching = model === undefined ? [] : windows.filter(w => antigravityQuotaApplies(w.scope, model))
+    const wireModel = model === undefined ? undefined : parseAccountModelId(model)?.model ?? model
+    const matching = wireModel === undefined ? [] : windows.filter(w => antigravityQuotaApplies(w.scope, wireModel))
     if (matching.length === 0) {
-      return `${d.name} · ${t(model === undefined ? 'usageBadgeModelCount' : 'usageBadgeModelUnavailable', {
+      return `${d.name} · ${t(wireModel === undefined ? 'usageBadgeModelCount' : 'usageBadgeModelUnavailable', {
         count: new Set(windows.map(w => w.scope).filter(Boolean)).size,
       })}`
     }
@@ -679,6 +681,7 @@ function AccountMeta({ account, translate }: { account: AccountUsageDisplay; tra
 export function AccountWindows({ windows, model, provider, translate, mode }: {
   windows: readonly UsageWindow[]; model: string | undefined; provider?: SubscriptionProvider; translate: Translate; mode?: QuotaDisplayMode | undefined
 }) {
+  if (model !== undefined) model = parseAccountModelId(model)?.model ?? model
   if (windows.length === 0) return <p style={styles.providerMeta}>{translate('usageNoVisibleModels')}</p>
   if (provider === 'antigravity' && windows.some(window => antigravityQuotaScope(window.scope))) {
     return <AntigravityQuotaSummary windows={windows} t={translate} mode={mode} />

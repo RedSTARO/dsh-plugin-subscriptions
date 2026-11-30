@@ -4,9 +4,8 @@
  * (`inflight`) and permanent-failure removal stay scoped to ONE account —
  * a revoked account deletes itself without touching its siblings.
  *
- * {@link AccountAwareAdapter} is the internal interface the pool uses to
- * stream through a specific account. A catalog model listed by several
- * accounts failovers; one listed by a single account is pinned to it.
+ * {@link AccountAwareAdapter} is the internal interface for discovering and
+ * streaming through a particular login, both directly and as a tier member.
  */
 
 import { LlmAdapter, LlmError } from '@deepseek-ai/dsh-llm'
@@ -34,11 +33,11 @@ interface TimedSession {
 /** An adapter that can stream through a named account (the pool's seam). */
 export interface AccountAwareAdapter extends LlmAdapter {
   /** Stream using the given account's credentials instead of the default. */
-  streamAccount(options: GenerateOptions, account: string): AsyncIterable<StreamChunk>
+  streamAccount(options: GenerateOptions, account: string, routeId?: string): AsyncIterable<StreamChunk>
   /**
    * The provider's own catalog: one account when `account` is set, otherwise
    * the union of every logged-in account (default first; later duplicates
-   * dropped). The picker uses the union; pool assembly lists each account.
+   * dropped). Provider-wide settings use the union; the picker lists accounts separately.
    * `preferCached` serves saved metadata without starting an interactive refresh.
    */
   listOwnModels(provider: string, account?: string, signal?: AbortSignal, preferCached?: boolean): Promise<readonly LlmModelInfo[]>
@@ -182,6 +181,12 @@ export class AccountTokenManager<S extends TimedSession> {
   /** Resolve a legacy alias before it reaches any per-account manager or cache. */
   resolveAccount(account: string): Promise<string> {
     return this.io.resolve?.(account) ?? Promise.resolve(account)
+  }
+
+  /** Chat dispatch uses the concrete key, not the loose aliases accepted by config and tools. */
+  pinnedTokens(account: string | undefined): TokenManager<S> {
+    if (account === undefined) throw this.missingCredential()
+    return this.tokensFor(account)
   }
 
   /** Read an account's stored session without any refresh side effect. */

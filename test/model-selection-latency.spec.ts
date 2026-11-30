@@ -7,6 +7,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { LlmRuntime } from '@deepseek-ai/dsh-llm'
 import { AntigravityAdapter } from '../src/providers/antigravity.js'
 import { AccountTokenManager } from '../src/providers/accounts.js'
+import { accountModelId } from '../src/account-model-id.js'
 import { AccountPreferencesAdapter } from '../src/providers/account-preferences.js'
 import { ProviderSettingsStore } from '../src/provider-settings.js'
 import { accountCatalogStore, catalogStore } from '../src/providers/catalog-store.js'
@@ -60,8 +61,8 @@ test('native registry can list and resolve cached account models before a stalle
   const start = performance.now()
   const selection = (async () => {
     const models = await llm.listModels('antigravity')
-    assert.ok(models.some(model => model.id === 'gemini-cached'))
-    return llm.resolveModelInfo('antigravity', 'gemini-cached')
+    assert.ok(models.some(model => model.id === accountModelId('b', 'gemini-cached')))
+    return llm.resolveModelInfo('antigravity', accountModelId('b', 'gemini-cached'))
   })()
   try {
     const result = await Promise.race([selection, pause(500).then(() => undefined)])
@@ -72,7 +73,7 @@ test('native registry can list and resolve cached account models before a stalle
     release()
     for (let i = 0; i < 100 && changed < 2; i++) await pause(5)
     assert.equal(changed, 2, 'changed background catalogs notify the registered menu')
-    assert.deepEqual((await route.listModels('antigravity')).map(model => model.id), ['gemini-new'])
+    assert.deepEqual((await route.listModels('antigravity')).map(model => model.id), ['a', 'b'].map(key => accountModelId(key, 'gemini-new')))
     entries.clear()
     assert.deepEqual(await route.listModels('antigravity'), [], 'logged-out accounts cannot use persisted catalogs')
   } finally {
@@ -123,8 +124,8 @@ test('simultaneous provider and secondary-account snapshots survive in the share
   } finally { await rm(home, { recursive: true, force: true }) }
 })
 
-test('the installed plugin route resolves pooled models without waiting for another provider catalog', async t => {
-  const home = await mkdtemp(join(tmpdir(), 'pool-picker-latency-'))
+test('the installed plugin route resolves account-specific models without waiting for another provider catalog', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'account-picker-latency-'))
   const previous = process.env.DSH_HOME
   process.env.DSH_HOME = home
   const ctx = new Context()
@@ -148,13 +149,14 @@ test('the installed plugin route resolves pooled models without waiting for anot
     assert.ok(connection.registered())
     const start = performance.now()
     selection = (async () => {
-      assert.ok((await llm.listModels('antigravity')).some(model => model.id === 'm'))
-      const result = await llm.resolveModelInfo('antigravity', 'm')
-      assert.equal(result.context?.contextWindow, 900, 'both account capabilities still constrain the pool')
+      assert.ok((await llm.listModels('antigravity')).some(model => model.id === accountModelId('a', 'm')))
+      const result = await llm.resolveModelInfo('antigravity', accountModelId('a', 'm'))
+      assert.equal(result.context?.contextWindow, 1000, 'first account uses its own context limit')
+      assert.equal((await llm.resolveModelInfo('antigravity', accountModelId('b', 'm'))).context?.contextWindow, 900)
       return result
     })()
-    assert.ok(await Promise.race([selection, pause(500).then(() => undefined)]), 'all-provider pool assembly must use saved catalogs')
-    t.diagnostic(`registered multi-provider pool selection: ${Math.round(performance.now() - start)} ms; all network refreshes still blocked`)
+    assert.ok(await Promise.race([selection, pause(500).then(() => undefined)]), 'account route preparation must use its saved catalog')
+    t.diagnostic(`registered account-specific selection: ${Math.round(performance.now() - start)} ms; all network refreshes still blocked`)
   } finally {
     release()
     await selection?.catch(() => undefined)
