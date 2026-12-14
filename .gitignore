@@ -1,8 +1,6 @@
-node_modules/
-lib/
-lib-test/
+/node_modules/
+/dist/
 *.tgz
-overlay.yml
-.DS_Store
-.pnpm-store
-.worktrees
+npm-debug.log*
+.env
+.env.*

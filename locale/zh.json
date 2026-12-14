@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "订阅与 API 密钥",
+    "description": "在设置 → 订阅的服务商卡片内一起管理订阅登录与 OpenAI、Claude、DeepSeek 的密钥账号。支持自动获取模型目录、按账号选择展示白名单、自定义网关和 OpenAI Fast/Ultrafast。DeepSeek 官方 API 可查余额；普通 OpenAI、Claude 密钥请到各自的账单控制台查看。"
+  }
+}

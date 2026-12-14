@@ -19,7 +19,7 @@ import type { TranslatableMessage } from './resolved.js';
  * @param system - explicit system prompt, which takes precedence.
  * @returns the wire `messages` array.
  */
-export declare function toChatMessages(messages: readonly TranslatableMessage[], system?: string): Record<string, unknown>[];
+export declare function toChatMessages(messages: readonly TranslatableMessage[], system?: string, replayReasoning?: (message: TranslatableMessage) => string | undefined): Record<string, unknown>[];
 /**
  * Map harness tool schemas to chat completions function tools.
  * @param tools - tool schemas from the request.

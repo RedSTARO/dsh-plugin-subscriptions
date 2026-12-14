@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Subscriptions and API keys",
+    "description": "Manage subscription logins and OpenAI, Claude, or DeepSeek API key accounts together in their provider cards under Settings → Subscriptions. Fetch each account’s model catalog and choose a display whitelist. Use a custom gateway or enable OpenAI Fast and Ultrafast variants. Official DeepSeek API keys support balance lookup; for OpenAI and Claude, use their billing consoles."
+  }
+}
