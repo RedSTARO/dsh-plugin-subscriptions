@@ -344,7 +344,6 @@ export declare const en: {
     quotaRetryAt: string;
     quotaSignedIn: string;
     quotaDefaultAccount: string;
-    quotaAccountsHint: string;
     quotaExpiredWindow: string;
     usageBadgeTitle: string;
     usageBadgeDisplay: string;
@@ -746,7 +745,6 @@ export declare const zh: {
     quotaRetryAt: string;
     quotaSignedIn: string;
     quotaDefaultAccount: string;
-    quotaAccountsHint: string;
     quotaExpiredWindow: string;
     usageBadgeTitle: string;
     usageBadgeDisplay: string;

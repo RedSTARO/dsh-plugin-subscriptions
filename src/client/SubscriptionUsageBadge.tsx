@@ -608,7 +608,6 @@ export function SubscriptionUsageBadge({ rpc, currentModel, t }: SubscriptionUsa
                 </span>
                 {d.accounts.length === 1 && <AccountMeta account={d.accounts[0]!} translate={translate} />}
               </div>
-              <p style={{ ...styles.providerMeta, whiteSpace: 'normal', overflow: 'visible' }}>{translate('quotaAccountsHint')}</p>
               <CodexExhaustionNotice display={d} translate={translate} />
               {d.accounts.map((account, accountIndex) => (
                 <div key={account.key} style={accountIndex === 0 ? undefined : styles.accountBlock}>
