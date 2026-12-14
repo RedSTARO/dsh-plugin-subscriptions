@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-subscriptions",
-  "version": "0.10.0-api-keys.2",
+  "version": "0.10.0-api-keys.3",
   "private": true,
   "description": "Use ChatGPT (Codex), Claude, Grok (X Premium), GitHub Copilot, and Google AI Ultra subscriptions as DeepSeek Harness LLM providers, with OAuth login from the web Settings page + local API key management",
   "engines": {
