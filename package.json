@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-subscriptions",
-  "version": "0.10.0-api-keys.6",
+  "version": "0.10.0-api-keys.7",
   "private": true,
   "description": "DeepSeek Harness subscriptions with ChatGPT, Claude, Grok, GitHub Copilot, Gemini (Antigravity), Google AI Ultra and local API key management",
   "engines": {
