@@ -1,4 +1,5 @@
 import type { DiscoveredModel } from './common.js';
+export declare function isGeminiModelId(id: string): boolean;
 declare const EFFORTS: readonly ["low", "medium", "high", "xhigh"];
 type Effort = typeof EFFORTS[number];
 export interface AntigravityModelGroup extends DiscoveredModel {

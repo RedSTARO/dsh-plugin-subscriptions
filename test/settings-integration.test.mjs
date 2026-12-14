@@ -24,3 +24,17 @@ test('bundled settings renders API actions and panels alongside OAuth',()=>{
  assert.ok([...walk(tree)].some(n=>n.type?.name==='ProviderApiContent'));
  assert.match(js,/props.SubscriptionSettings \?\? SubscriptionsSection/);
 });
+
+test('composer isolates Codex from Gemini even after switching models',()=>{
+ const js=readFileSync(new URL('../lib/client.js',import.meta.url),'utf8');
+ const api=vm.runInNewContext(js.slice(js.indexOf('function retainSubscriptionSelection('),js.indexOf('\n}',js.indexOf('function expandedDisplays('))+2)+'\n({retainSubscriptionSelection,collapsedDisplays,expandedDisplays})',{PROVIDER_NAMES:{codex:'Codex',antigravity:'Gemini'}});
+ const gemini={provider:'antigravity'}, codex={provider:'codex'};
+ assert.equal(api.retainSubscriptionSelection(gemini,undefined),undefined);
+ assert.equal(api.retainSubscriptionSelection(gemini,{...gemini,model:'gpt-oss-120b'}),undefined);
+ assert.equal(api.retainSubscriptionSelection(gemini,codex),codex);
+ for(const select of [api.collapsedDisplays,api.expandedDisplays]){
+   assert.deepEqual([...select([gemini,codex],'codex')],[codex]);
+   assert.equal(select([gemini],'codex').length,0);
+   assert.equal(select([gemini],undefined).length,0);
+ }
+});
