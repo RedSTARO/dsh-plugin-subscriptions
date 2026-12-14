@@ -24,7 +24,7 @@ export declare function createPkce(): PkcePair;
  */
 export declare function randomToken(bytes?: number): string;
 /**
- * Mint lowercase-hex random bytes (for Grok's `nonce` parameter).
+ * Mint lowercase-hex random bytes for an OAuth `nonce`.
  * @param bytes - entropy length; the hex string is twice as long.
  * @returns hex-encoded random bytes.
  */

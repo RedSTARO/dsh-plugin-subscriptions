@@ -84,6 +84,12 @@ export declare function fetchCodexResetCredits(session: CodexSession, fetchFn?: 
 /** Spend one banked reset. The caller must already have confirmed the credit is still available. */
 export declare function consumeCodexResetCredit(session: CodexSession, creditId: string, requestId: string, fetchFn?: FetchFn, signal?: AbortSignal): Promise<void>;
 /**
+ * Whether a reported duration approximately matches the expected window
+ * length: within ±5%, both ends included. Unit-free (seconds here, ms in the
+ * usage window tracker, which reuses it for classification).
+ */
+export declare function matchesWindow(value: number, expected: number): boolean;
+/**
  * Map the purchased-credit object from `wham/usage`. Undefined when the
  * backend omitted it, so a missing field is not reported as a zero balance.
  */
@@ -163,7 +169,7 @@ export interface CodexAdapterOptions {
      * whether this session's current choice sends the model on the fast tier;
      * absent means every request stays on standard routing.
      */
-    speedFor?: (sessionId: string | undefined, routeId: string) => Promise<boolean> | boolean;
+    speedFor?: (sessionId: string | undefined, model: string) => Promise<boolean> | boolean;
 }
 /** Text marking a repaired tool output as an unknown outcome; the model must verify before retrying. */
 export declare const CODEX_UNKNOWN_TOOL_OUTCOME = "The tool call has no recorded result. Its outcome is unknown; verify external state before retrying any operation that may have side effects.";
@@ -236,8 +242,8 @@ export declare class CodexAdapter extends LlmAdapter {
     private discovered;
     /** Whether the discovered catalog advertises a fast tier for this model. */
     supportsFastTier(model: string, account?: string): Promise<boolean>;
-    /** Fast-tier model ids discovered for one account, or the union when omitted. */
-    fastCapableModels(account?: string): Promise<string[]>;
+    /** Ids of every discovered model with a fast tier (the Speed toggle's visibility list). */
+    fastCapableModels(): Promise<string[]>;
     resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo>;
     /** Capability resolution of the provider's own models (the pool resolves members here). */
     resolveOwnModel(provider: string, model: string, account?: string): Promise<LlmResolvedModelInfo>;
@@ -248,8 +254,8 @@ export declare class CodexAdapter extends LlmAdapter {
     }>;
     private contextWindowFor;
     stream(options: GenerateOptions): AsyncIterable<StreamChunk>;
-    /** `routeId` is for local Speed preferences only; options.model is the wire ID. */
-    streamAccount(options: GenerateOptions, account: string, routeId?: string): AsyncIterable<StreamChunk>;
+    /** Pool seam: stream through one specific account instead of the default. */
+    streamAccount(options: GenerateOptions, account: string): AsyncIterable<StreamChunk>;
     private streamCore;
     private request;
 }

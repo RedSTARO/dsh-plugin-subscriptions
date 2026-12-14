@@ -11,8 +11,10 @@ import type { RpcResult } from '../compat.js';
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment';
 import { type ProviderId } from './store.js';
 import type { ProviderUsage } from '../providers/common.js';
+import type { GoogleAiUltraCredentials } from '../providers/google-ai-ultra-oauth.js';
 import type { ProxyConfigView, ProxyDraft, ProxyInput, ProxyTestResult } from '../http.js';
 import type { CliVersion } from '../providers/npm-cli-version.js';
+import { type UsageHistoryController } from '../usage/usage-rpc.js';
 /** Internal endpoint dispatcher used after the host authenticates an exact Fetch route. */
 export type SubscriptionsRpcHandler = (endpoint: string, payload: unknown, signal: AbortSignal) => Promise<RpcResult<unknown>>;
 /**
@@ -25,7 +27,7 @@ export declare const SUBSCRIPTIONS_AUTH_PREFIX = "subscriptions-auth.";
  * Every endpoint {@link dispatch} answers; each gets one exact Fetch route.
  * Kept in one place so the route table and the switch cannot drift apart.
  */
-export declare const SUBSCRIPTIONS_AUTH_ENDPOINTS: readonly ["providerSettings", "setProviderSettings", "status", "login", "manual", "cancel", "logout", "setDefault", "usage", "image", "video", "prepareReset", "consumeReset", "speed", "setSpeed", "proxyGet", "proxySet", "proxyTest", "modelDefaults", "setModelDefault"];
+export declare const SUBSCRIPTIONS_AUTH_ENDPOINTS: readonly ["providerSettings", "setProviderSettings", "setGoogleOAuth", "status", "login", "manual", "cancel", "logout", "setDefault", "usage", "image", "video", "prepareReset", "consumeReset", "speed", "setSpeed", "proxyGet", "proxySet", "proxyTest", "modelDefaults", "setModelDefault", "usageDashboard", "accountUsage", "clearUsageHistory"];
 /** Decoded image bytes returned by the `image` endpoint. */
 export interface ImageBytesResult {
     mediaType: string;
@@ -70,6 +72,12 @@ export interface ProviderStatus {
     /** Saved picker visibility, attached by the status RPC from local preferences. */
     visibleModels?: string[];
     displayName?: string;
+    /** Saved Settings override fields. The secret itself is write-only. */
+    oauthClientId?: string;
+    oauthClientSecretSet?: boolean;
+    oauthConfigured?: boolean;
+    oauthSource?: GoogleAiUltraCredentials['source'];
+    oauthError?: string;
     /** Whether a login attempt is currently waiting for its code. */
     busy: boolean;
     /** Logged-in accounts, default first. */
@@ -126,11 +134,18 @@ export interface ProviderAccountCatalog {
     unavailable?: boolean;
 }
 /** Provider and account preference operations behind providerSettings/setProviderSettings. */
+export type GoogleOAuthView = Pick<ProviderStatus, 'oauthClientId' | 'oauthClientSecretSet' | 'oauthConfigured' | 'oauthSource' | 'oauthError'>;
 export interface ProviderSettingsController {
     /** Local preferences only: status must not fetch a model catalog. */
     displayName?(provider: ProviderId): string | undefined;
     /** Local picker selection, without triggering model discovery. */
     visibleModels?(provider: ProviderId): string[] | undefined;
+    googleOAuth?(): GoogleOAuthView;
+    setGoogleOAuth?(input: {
+        clientId?: string;
+        clientSecret?: string;
+        clear?: boolean;
+    }): Promise<void>;
     get(provider: ProviderId, force: boolean): Promise<unknown>;
     set(provider: ProviderId, settings: unknown): Promise<void>;
 }
@@ -168,7 +183,7 @@ export interface AuthController {
     /** Abort the pending attempt; a no-op when none is pending. */
     cancel(provider: ProviderId): Promise<void>;
     /** Delete one account's stored session. */
-    logout(provider: ProviderId, account: string): Promise<void>;
+    logout(provider: ProviderId, account: string, revoke?: boolean): Promise<void | string>;
     /** Pin the account direct (non-pool) routes serve. */
     setDefault(provider: ProviderId, account: string): Promise<void>;
     /**
@@ -201,6 +216,9 @@ export interface AuthController {
 /** Payload carried no usable provider id — an RPC client bug, not a server failure. */
 export declare class BadRequest extends Error {
 }
+/** A provider the endpoint does not serve: usage statistics for Copilot. */
+export declare class Unsupported extends Error {
+}
 /**
  * Register the `/subscriptions-auth` RPC channel when a host connection exists.
  * @param ctx - the plugin context (headless profiles have no `connection`).
@@ -208,5 +226,6 @@ export declare class BadRequest extends Error {
  * @param speed - the per-session speed-tier state backing the Speed toggle.
  * @param proxy - optional proxy-config controller backing `proxyGet`/`proxySet`/`proxyTest`.
  * @param modelDefaults - optional per-model default-effort state backing `modelDefaults`/`setModelDefault`.
+ * @param usageHistory - optional usage reader backing `accountUsage`/`clearUsageHistory`.
  */
-export declare function registerAuthRpc(ctx: Context, controller: AuthController, speed: SpeedController, proxy?: ProxyConfigController | undefined, modelDefaults?: ModelDefaultsController | undefined, providerSettings?: ProviderSettingsController | undefined): void;
+export declare function registerAuthRpc(ctx: Context, controller: AuthController, speed: SpeedController, proxy?: ProxyConfigController | undefined, modelDefaults?: ModelDefaultsController | undefined, providerSettings?: ProviderSettingsController | undefined, usageHistory?: UsageHistoryController | undefined): void;

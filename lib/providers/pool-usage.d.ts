@@ -1,3 +1,15 @@
+/**
+ * Quota tracking for pool members: polls the providers' usage endpoints
+ * (the same normalized `ProviderUsage` shape the Settings page consumes) and
+ * turns the windows into a scheduling score.
+ *
+ * The score is a REQUIRED BURN RATE: the fraction of the window that must be
+ * consumed per millisecond for the quota to be exactly used up at reset time
+ * (`remaining / timeUntilReset`). Subscription quota does not roll over, so a
+ * window about to reset with plenty left is the most urgent to spend — the
+ * `quota_aware` strategy therefore prefers the highest-urgency member, which
+ * over time converges on every window hitting zero right at its reset.
+ */
 import type { ProviderUsage, UsageWindow } from './common.js';
 import type { ProviderId } from '../auth/store.js';
 import type { ConcretePoolMember } from './pool-family.js';
@@ -96,5 +108,12 @@ export declare class PoolUsageTracker {
  * a missing snapshot, a zero balance, or an overage block does not.
  */
 export declare function codexCreditsFunded(snapshot: ProviderUsage, provider: ProviderId): boolean;
+/**
+ * Whether a window constrains this model: unscoped windows always do; a
+ * model-scoped window (Claude's Opus/Sonnet lanes) applies when its scope
+ * names the model family. Exported for the usage window tracker, which
+ * places request counts by the same rule routing scores quota by.
+ */
+export declare function windowApplies(window: Pick<UsageWindow, 'scope'>, model: string, provider: ProviderId): boolean;
 /** Dimensionless urgency for the opt-in strategy. Missing timing adds no reset bonus. */
 export declare function normalizedWindowUrgency(window: UsageWindow, now: number): number;

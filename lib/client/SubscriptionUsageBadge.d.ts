@@ -1,7 +1,7 @@
 import type { ComponentType } from 'react';
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots';
 import type { ConnectionHandle } from '@deepseek-ai/dsh-api-remotes/client';
-import type { ProviderUsage, SubscriptionProvider, UsageWindow } from './SubscriptionsSection.js';
+import type { AccountStatus, ProviderStatus, ProviderUsage, SubscriptionProvider, UsageWindow } from './SubscriptionsSection.js';
 import type { ModelDirectoriesLike } from './SpeedSelect.js';
 import type { SubscriptionsKey } from './locales.js';
 import { type QuotaDisplayMode } from './usage-badge-preferences.js';
@@ -50,6 +50,11 @@ export declare function CodexExhaustionNotice({ display, translate }: {
 }): import("react").JSX.Element | null;
 /** The account the collapsed pill reads: the default one, else the first listed. */
 export declare function pillAccountOf(d: ProviderUsageDisplay): AccountUsageDisplay;
+/** Connected accounts eligible for composer badge polling. */
+export declare function enabledBadgeRoster(providers: Partial<Record<SubscriptionProvider, ProviderStatus>>): {
+    provider: SubscriptionProvider;
+    account: AccountStatus;
+}[];
 /**
  * The `currentModel` half of the inject face: the session's effective
  * model selection through ui-model-selection's `modelDirectories` service,
@@ -66,21 +71,20 @@ export declare function createCurrentModelReader(models: () => ModelDirectoriesL
  */
 export declare function windowLabel(w: UsageWindow): string;
 /** Keep model quotas separate: matching percentages do not imply a shared pool. */
-export declare function prioritizeWindows(windows: readonly UsageWindow[], model?: string, provider?: SubscriptionProvider): UsageWindow[];
+export declare function prioritizeWindows(windows: readonly UsageWindow[], model?: string): UsageWindow[];
 /** Small previews keep a live model catalog from taking over the dialog. */
 export declare const WINDOW_PREVIEW_LIMIT = 4;
-export declare function previewWindows(windows: readonly UsageWindow[], model?: string, provider?: SubscriptionProvider): {
+export declare function previewWindows(windows: readonly UsageWindow[], model?: string): {
     shown: UsageWindow[];
     hidden: UsageWindow[];
 };
 /**
- * Bounded readout; Antigravity quotas belong to individual models, not the
- * account. The composer stats row is narrow, so the pill carries only the
+ * The composer stats row is narrow, so the pill carries only the
  * provider name and at most two percentages ("Gemini · 13% used / 15% used"):
  * the default/listed source, the window labels, the freshness note and the
  * remaining windows are all one click away in the dialog.
  */
-export declare function compactSegment(d: ProviderUsageDisplay, model?: string, t?: Translate, mode?: QuotaDisplayMode): string;
+export declare function compactSegment(d: ProviderUsageDisplay, t?: Translate, mode?: QuotaDisplayMode): string;
 type ModelSelection = {
     provider: string;
     model: string;
@@ -105,10 +109,9 @@ type Translate = (key: SubscriptionsKey, params?: Record<string, unknown>) => st
  */
 export declare function SubscriptionUsageBadge({ rpc, currentModel, t }: SubscriptionUsageBadgeProps): import("react").JSX.Element;
 /** Preview each account independently; remaining visible quotas stay accessible. */
-export declare function AccountWindows({ windows, model, provider, translate, mode }: {
+export declare function AccountWindows({ windows, model, translate, mode }: {
     windows: readonly UsageWindow[];
     model: string | undefined;
-    provider?: SubscriptionProvider;
     translate: Translate;
     mode?: QuotaDisplayMode | undefined;
 }): import("react").JSX.Element;

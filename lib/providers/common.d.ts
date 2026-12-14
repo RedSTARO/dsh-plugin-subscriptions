@@ -50,7 +50,7 @@ export declare function llmErrorFromFailure(failure: LlmError['failure'], option
  * real reason the account was rejected.
  */
 export declare const ACCOUNT_SUSPENDED_CODE: ConstructorParameters<typeof LlmError>[1];
-/** Optional per-call hooks {@link httpLlmError} uses to read a rate-limit window. */
+/** Optional per-call hooks {@link httpLlmError} uses to read a rate-limit window or diagnostic headers. */
 export interface HttpLlmErrorOptions {
     /**
      * The calling provider's reader for the instant its rate-limit window
@@ -61,6 +61,13 @@ export interface HttpLlmErrorOptions {
     rateLimitReset?: RateLimitResetReader;
     /** Diagnostic sink for a 429 that disclosed no reset instant this code recognizes. */
     onWarn?: (message: string) => void;
+    /**
+     * Non-secret response header carrying a provider-issued request id (e.g.
+     * `x-github-request-id` for Copilot). When present and non-empty, attached
+     * to `LlmError.failure.requestId` and included in the error message for
+     * diagnostics.
+     */
+    requestIdHeader?: string;
 }
 /**
  * Build an LlmError from a non-2xx provider response, mapping the status to a
@@ -84,6 +91,8 @@ export interface IdleWatchdog {
     readonly signal: AbortSignal;
     /** Reset the idle timer (call on every received SSE event). */
     pulse(): void;
+    /** Pause during deliberate retry backoff. */
+    pause(): void;
     /** Stop the timer and detach from the caller signal. */
     stop(): void;
     /** Whether the last abort came from idle expiry rather than caller cancellation. */
@@ -148,8 +157,8 @@ export interface TokenManagerOptions<S extends TimedSession> {
     /** Refresh this long before `expiresAt`. */
     preemptMs: number;
     load(): Promise<S | undefined>;
-    save(session: S): Promise<void>;
-    remove(): Promise<void>;
+    save(session: S, attempted: S): Promise<void>;
+    remove(attempted?: S): Promise<void>;
     /** Perform the provider's refresh-token grant. */
     refresh(session: S): Promise<S>;
     /** Whether a refresh failure is permanent (re-login required). */
@@ -267,6 +276,12 @@ export interface DiscoveredModel {
     description?: string;
     /** Advertised combined context capacity in tokens. */
     contextWindow?: number;
+    /**
+     * Selectable context-window tiers the provider advertises, ascending and
+     * deduplicated. Present only when the catalog offers more than one tier, so
+     * an absent list means the advertised `contextWindow` is the only choice.
+     */
+    contextWindowOptions?: number[];
     /** Server-advertised per-request output token ceiling, when disclosed. */
     maxOutputTokens?: number;
     /** Provider sort hint; lower sorts earlier. */
@@ -284,12 +299,6 @@ export interface DiscoveredModel {
     inputModalities?: ('text' | 'image')[];
     /** Claude-specific: which extended-thinking wire shape this model accepts. */
     thinkingType?: 'enabled' | 'adaptive';
-    /** Antigravity's selectable roster and fixed SKU thinking settings. */
-    antigravity?: {
-        visible: boolean;
-        thinkingLevel?: 'LOW' | 'MEDIUM' | 'HIGH';
-        thinkingBudget?: number;
-    };
     /** Codex-specific: the catalog advertises a fast (priority) service tier. */
     fastTier?: boolean;
     /** Copilot-specific: which upstream protocol the model's endpoints speak. */

@@ -1,5 +1,8 @@
 /**
- * Routes explicitly configured tiers, not individual account models. Member
+ * The pool adapter: same-subscription account routing, plus optional
+ * configured tier extras. The picker is the union of every account's
+ * catalog. A model listed by several accounts failovers; a model listed by
+ * one account is pinned to it. Tiers are extra picker rows. Member
  * selection is sticky per session (so prompt caches survive) and optionally
  * quota-aware; failures fail over to the next member as long as no stream
  * content chunk has been emitted (leading usage remains buffered).
@@ -8,9 +11,10 @@ import { LlmAdapter } from '@deepseek-ai/dsh-llm';
 import type { GenerateOptions, LlmModelInfo, LlmResolvedModelInfo, PreparedAdapterCall, StreamChunk } from '@deepseek-ai/dsh-llm';
 import type { ProviderId } from '../auth/store.js';
 import type { AccountAwareAdapter } from './accounts.js';
-import type { PoolMemberRef } from './pool-family.js';
+import type { PoolDefinition, PoolMemberRef } from './pool-family.js';
 import { PoolHealthRegistry } from './pool-health.js';
 import type { PoolUsageTracker } from './pool-usage.js';
+import { type RequestEndObserver } from './replay.js';
 /** Member-selection strategy: plain priority failover or quota-aware scheduling. */
 export type PoolStrategy = 'priority' | 'quota_aware' | 'quota_normalized';
 export interface PoolAdapterOptions {
@@ -25,23 +29,52 @@ export interface PoolAdapterOptions {
     defaultAccount: (provider: ProviderId) => Promise<string | undefined>;
     /** Resolve legacy account aliases before pool deduplication and cache identity. */
     resolveAccount?: (provider: ProviderId, account: string) => Promise<string>;
-    /** User-configured picker entries (ordered fallbacks), by tier id. */
+    /** Account pools (auto-aggregated plus config overrides), resolved lazily. */
+    families: () => Promise<Map<string, PoolDefinition>>;
+    /** User-configured extra picker entries (heterogeneous fallbacks), by pool id. */
     tiers: Record<string, PoolMemberRef[]>;
     onWarn: (message: string) => void;
+    /** Usage tracking: told about every member attempt that reported usage, failed ones included. */
+    onRequestEnd?: RequestEndObserver;
 }
 export declare class PoolAdapter extends LlmAdapter {
     private readonly options;
     /** sessionId|poolId → member key of the last member that served a chunk. */
     private readonly sticky;
-    /** Messages already warned about — a member can fail resolution repeatedly. */
+    /** Messages already warned about — configuration diagnostics repeat every request otherwise. */
     private readonly warned;
-    private readonly tiers;
+    /**
+     * Short-lived pools snapshot. `owns()` runs on every resolveModel — the
+     * model picker issues one per entry — and pool assembly touches every
+     * provider's catalog and account store, so recompute at most this often.
+     * Auth changes bump {@link generation} so a stale snapshot cannot land.
+     */
+    private poolsCache;
+    private poolsInflight;
+    private generation;
     constructor(options: PoolAdapterOptions);
+    /** Drop the pools snapshot so the next read reflects the current accounts. */
+    invalidate(): void;
+    /** Warn once per distinct message (pools() runs on every request). */
     private warnOnce;
-    private tierFor;
-    /** Configured tier picker rows for one provider. */
+    /** Drop members whose adapter is not registered (copy — caller state is shared). */
+    private usable;
+    /** Account pools (auto-aggregated plus config overrides) with usable members. */
+    private familyPools;
+    /** All pools (account pools merged with extra tiers) with usable members. */
+    private pools;
+    /** Recompute the pools snapshot (account pools merged with extra tiers). */
+    private assemblePools;
+    /**
+     * Extra picker rows one provider lists (configured tiers). Account pools
+     * reuse the catalog entry of the same wire id, so they are not listed
+     * again — the picker stays one row per model in ChatGPT / Claude / ….
+     */
     modelsForProvider(provider: ProviderId): Promise<LlmModelInfo[]>;
-    /** Whether `model` on `provider`'s route is a configured tier. */
+    /**
+     * Whether `model` on `provider`'s route is served here (several accounts
+     * fail over, one account is pinned, or a configured tier).
+     */
     owns(provider: ProviderId, model: string): Promise<boolean>;
     /**
      * Resolve every member's account (config members may omit it to mean "the

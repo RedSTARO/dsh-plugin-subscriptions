@@ -1,14 +1,22 @@
 import { LlmAdapter } from '@deepseek-ai/dsh-llm';
 import type { GenerateOptions, LlmModelInfo, LlmProviderInfo, LlmResolvedModelInfo, PreparedAdapterCall, StreamChunk } from '@deepseek-ai/dsh-llm';
 import type { ProviderId } from '../auth/store.js';
-import type { ProviderSettingsStore } from '../provider-settings.js';
+import type { ProviderSettingsStore, AccountPreferences } from '../provider-settings.js';
 import type { AccountAwareAdapter } from './accounts.js';
 import type { PoolAdapter } from './pool.js';
+import { type RequestEndObserver } from './replay.js';
+/** Reserved namespace, recognized even when malformed or no longer enabled. */
+export declare const ACCOUNT_MODEL_PREFIX = "~account:";
+export declare function accountModelId(account: string, model: string): string;
+export declare function parseAccountModelId(id: string): {
+    account: string;
+    model: string;
+} | undefined;
+export declare function accountAllowsPool(preferences: AccountPreferences | undefined, model: string): boolean;
 interface Options {
     provider: ProviderId;
     adapter: AccountAwareAdapter;
     settings: ProviderSettingsStore;
-    /** Connected accounts, with the configured default first. */
     accounts: () => Promise<readonly {
         key: string;
         label: string;
@@ -16,23 +24,26 @@ interface Options {
     pool: () => PoolAdapter | undefined;
     /** Per-account discovery bound (defaults to {@link DISCOVERY_TIMEOUT_MS}; tests shorten it). */
     discoveryTimeoutMs?: number;
+    /** Usage tracking: told about every request this route serves on one account (pool requests report through the pool). */
+    onRequestEnd?: RequestEndObserver;
 }
-/** Lists and routes each account/model independently while preserving configured tiers. */
+/** Keeps the registered route separate from raw adapters and pool member seams. */
 export declare class AccountPreferencesAdapter extends LlmAdapter {
     private readonly options;
     constructor(options: Options);
     providerInfo(provider: string): LlmProviderInfo;
     providerRetryPolicy(provider: string): import("@deepseek-ai/dsh-llm").ResolvedRetryPolicy | undefined;
+    private preference;
     private models;
-    private requireModel;
-    private missingAccount;
-    private labels;
-    /** Only explicit tiers still honor saved restrictions on pool membership. */
+    private requireAccount;
+    private fallback;
+    /** Pool-only facade: explicit families/tiers must obey the same policy as auto pools. */
     poolMember(): AccountAwareAdapter;
     listModels(provider: string): Promise<readonly LlmModelInfo[]>;
     resolveModel(provider: string, id: string, signal?: AbortSignal): Promise<LlmResolvedModelInfo>;
     prepareCall(provider: string, id: string, signal?: AbortSignal): Promise<PreparedAdapterCall>;
-    private dispatchAccount;
+    /** Presentation only: routing still uses the original model id. */
+    private present;
     stream(options: GenerateOptions): AsyncIterable<StreamChunk>;
 }
 export {};

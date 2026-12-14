@@ -149,6 +149,40 @@ export declare function copilotWireFor(entry: DiscoveredModel | undefined): Copi
  * @returns the protocol the request for this model must speak.
  */
 export declare function copilotRequestWire(entry: DiscoveredModel | undefined, options: Pick<GenerateOptions, 'tools' | 'reasoningEffort'>): CopilotWire;
+/** Text marking a repaired tool output as an unknown outcome; the model must verify before retrying. */
+export declare const COPILOT_UNKNOWN_TOOL_OUTCOME = "The tool call has no recorded result. Its outcome is unknown; verify external state before retrying any operation that may have side effects.";
+/**
+ * Request-local sanitization and reconciliation for Copilot `/chat/completions`
+ * messages. Durable history and the pure `toChatMessages` translator stay
+ * unchanged; this boundary repair ensures cross-provider histories (e.g.
+ * Codex → Copilot Gemini/Claude) satisfy Copilot gateway invariants:
+ * 1. Drop empty-text-only `assistant` (no `tool_calls`) and `user` messages
+ *    (e.g. silent `{ type: 'text', text: '' }` blocks from Responses).
+ * 2. Downgrade `developer` messages to `user` so non-OpenAI Copilot models do
+ *    not reject them on hosts that do not strip them upstream.
+ * 3. Normalize `tool_calls[].function.arguments` to valid JSON object strings.
+ * 4. Normalize `tool_call_id`s (`^[a-zA-Z0-9_-]+$`, ≤40 chars) deterministically
+ *    and prefix-stably without collisions.
+ * 5. Regroup every `role: 'tool'` answering an `assistant.tool_calls` batch
+ *    immediately after that assistant message, deferring spliced non-`tool`
+ *    messages (e.g. `goal` / `model-selection` context injections) until after
+ *    the contiguous `tool` run; synthesize unknown-outcome `role: 'tool'`
+ *    messages for missing call IDs and drop orphan/duplicate `role: 'tool'`
+ *    messages.
+ * @param messages - translated Chat Completions wire messages.
+ * @returns sanitized wire messages ready for Copilot `/chat/completions`.
+ */
+export declare function sanitizeCopilotChatMessages(messages: readonly Record<string, unknown>[]): Record<string, unknown>[];
+/**
+ * Request-local normalization and tool-call reconciliation for Copilot
+ * `/responses` input items: bounds/sanitizes `call_id`s (`^[a-zA-Z0-9_-]+$`,
+ * ≤64 chars, prefix-stable and collision-safe), inserts an unknown-outcome
+ * `function_call_output` immediately after any `function_call` missing one,
+ * and drops orphan or duplicate `function_call_output` items.
+ * @param input - translated Responses input items.
+ * @returns sanitized and balanced Responses input items.
+ */
+export declare function sanitizeCopilotResponsesInput(input: ResponsesRequestInput['input']): ResponsesRequestInput['input'];
 /**
  * The chat completions request body for one generation. The output cap rides
  * `max_completion_tokens` — the newer OpenAI-family models on Copilot reject
@@ -339,7 +373,7 @@ export declare class CopilotAdapter extends LlmAdapter {
     clearReplayState(): void;
     resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo>;
     /** Capability resolution of the provider's own models (the pool resolves members here). */
-    resolveOwnModel(provider: string, model: string, account?: string): Promise<LlmResolvedModelInfo>;
+    resolveOwnModel(provider: string, model: string): Promise<LlmResolvedModelInfo>;
     stream(options: GenerateOptions): AsyncIterable<StreamChunk>;
     /** Pool seam: stream through one specific account instead of the default. */
     streamAccount(options: GenerateOptions, account: string): AsyncIterable<StreamChunk>;

@@ -1,6 +1,10 @@
 import type { Context as ClientContext } from '@deepseek-ai/cordis';
 import type { SubscriptionsKey } from './locales.js';
 export type { SubscriptionsSectionInjected, SubscriptionsSectionProps } from './SubscriptionsSection.js';
+export type { SubscriptionsPageInjected, SubscriptionsPageProps, SubscriptionsPageTab } from './SubscriptionsPage.js';
+export { SubscriptionsPage } from './SubscriptionsPage.js';
+export type { UsageDashboardInjected, UsageDashboardProps } from './UsageDashboard.js';
+export { UsageDashboard, UsageDashboardView } from './UsageDashboard.js';
 export type { ImageGenerateToolviewInjected, ImageGenerateToolviewProps } from './ImageGenerateToolview.js';
 export type { VideoGenerateToolviewInjected, VideoGenerateToolviewProps } from './VideoGenerateToolview.js';
 export type { SpeedSelectInjected, SpeedSelectProps, SpeedState, SpeedTier } from './SpeedSelect.js';
@@ -17,9 +21,21 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
                 active: boolean;
             };
         };
+        'sidebar.panellist': {
+            kind: 'list';
+            scope: 'root';
+            owner: {
+                size: number;
+                active: boolean;
+            };
+        };
+        'main': {
+            kind: 'keyed';
+            scope: 'root';
+        };
     }
     interface LocaleNamespaceMap {
-        /** The Subscriptions settings page copy. */
+        /** The Subscriptions settings page and Usage Dashboard copy. */
         'settings.subscriptions': SubscriptionsKey;
     }
 }

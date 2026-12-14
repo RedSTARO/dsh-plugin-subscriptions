@@ -1,19 +1,6 @@
-/**
- * On-disk OAuth session store at `~/.dsh/plugins/subscriptions/auth.json`.
- *
- * The file is a JSON object keyed by provider id, each entry holding that
- * provider's ACCOUNTS: a map of account key → session plus the default
- * account's key. Writes are atomic (tmp file + rename) with mode 0600
- * because they carry bearer tokens. Session shapes live here (not in the
- * provider modules) because this file owns the durable format.
- *
- * Backward compatibility: entries written by single-account versions hold
- * the session fields directly (no `accounts` wrapper); reads migrate them
- * in memory, and the next write persists the new shape — existing logins
- * survive the upgrade untouched.
- */
+import { type EcPrivateJwk } from '../providers/google-ai-ultra-dpop.js';
 /** Provider routes this plugin can serve. */
-export type ProviderId = 'codex' | 'claude' | 'grok' | 'copilot' | 'antigravity';
+export type ProviderId = 'codex' | 'claude' | 'grok' | 'copilot' | 'google-ai-ultra';
 /** Every provider route, in display order. */
 export declare const PROVIDER_IDS: readonly ProviderId[];
 /** Stored ChatGPT/Codex subscription session. */
@@ -75,19 +62,18 @@ export interface CopilotSession {
     /** GitHub login name, for the status display. */
     account?: string;
 }
-/** Stored Google OAuth session for the Antigravity v1internal API. */
-export interface AntigravitySession {
+/** OAuth session for Google AI Ultra's Interactions API. */
+export interface GoogleAiUltraSession {
     accessToken: string;
     refreshToken: string;
-    /** Epoch milliseconds at which the Google access token expires. */
     expiresAt: number;
-    /** Cloud AI Companion project required by Antigravity request envelopes. */
-    projectId: string;
-    /** Google account email, for the status display. */
+    /** Advisory grant expiry reported by Google, in epoch milliseconds. */
+    refreshTokenExpiresAt?: number;
+    dpopKey: EcPrivateJwk;
+    dpopNonce?: string;
+    sub: string;
     account?: string;
-    /** Subscription tier observed during project discovery. */
-    plan?: string;
-    /** Granted Google OAuth scopes, when the token endpoint returned them. */
+    name?: string;
     scopes?: string;
 }
 /** One provider's accounts: account key → session, plus the default account. */
@@ -104,10 +90,10 @@ export interface SessionMap {
     claude?: ProviderAccounts<ClaudeSession>;
     grok?: ProviderAccounts<GrokSession>;
     copilot?: ProviderAccounts<CopilotSession>;
-    antigravity?: ProviderAccounts<AntigravitySession>;
+    'google-ai-ultra'?: ProviderAccounts<GoogleAiUltraSession>;
 }
 /** Any stored session, for provider-agnostic plumbing. */
-export type StoredSession = CodexSession | ClaudeSession | GrokSession | CopilotSession | AntigravitySession;
+export type StoredSession = CodexSession | ClaudeSession | GrokSession | CopilotSession | GoogleAiUltraSession;
 /** The session type one provider stores. */
 export type SessionOf<K extends ProviderId> = NonNullable<SessionMap[K]>['accounts'][string];
 /** One account entry as returned by {@link listAccounts} (default first). */
@@ -178,7 +164,10 @@ export declare function getAccountSession<K extends ProviderId>(provider: K, acc
  * @param path - store file path; defaults to {@link authFilePath}.
  * @throws when the session is missing accessToken/refreshToken/expiresAt.
  */
-export declare function saveAccountSession<K extends ProviderId>(provider: K, account: string, session: SessionOf<K>, path?: string): Promise<void>;
+export declare function saveAccountSession<K extends ProviderId>(provider: K, account: string, session: SessionOf<K>, path?: string, expected?: {
+    accessToken: string;
+    refreshToken: string;
+}): Promise<void>;
 /**
  * Delete one account's session (logout). Deleting the default moves the badge
  * to the next remaining account.
@@ -186,7 +175,7 @@ export declare function saveAccountSession<K extends ProviderId>(provider: K, ac
  * @param account - the account key.
  * @param path - store file path; defaults to {@link authFilePath}.
  */
-export declare function deleteAccountSession(provider: ProviderId, account: string, path?: string): Promise<void>;
+export declare function deleteAccountSession(provider: ProviderId, account: string, path?: string, matches?: (session: StoredSession) => boolean): Promise<void>;
 /**
  * Pin the account direct (non-pool) routes serve.
  * @param provider - the provider route.

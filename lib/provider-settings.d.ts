@@ -4,7 +4,7 @@ export declare const PROVIDER_TOOLS: {
     readonly claude: readonly [];
     readonly grok: readonly ["image_generate", "video_generate", "x_search"];
     readonly copilot: readonly [];
-    readonly antigravity: readonly [];
+    readonly 'google-ai-ultra': readonly [];
 };
 export type SubscriptionTool = 'image_generate' | 'video_generate' | 'x_search' | 'web_search';
 /** Mirrors `PromptCacheTtl` in translate/anthropic.ts; kept here so the client bundle needs no translate import. */
@@ -13,11 +13,11 @@ export type PromptCacheTtlSetting = typeof PROMPT_CACHE_TTLS[number];
 export type SubagentSpeedTier = 'standard' | 'fast';
 export interface AccountPreferences {
     alias?: string;
-    /** Legacy setting, still respected by explicitly configured tiers only. */
+    /** Absent means included. */
     poolEnabled?: boolean;
-    /** @deprecated Kept for compatibility; account routes are always independent. */
+    /** Absent means no separate picker entries. */
     independentEntry?: boolean;
-    /** Legacy tier allowlist; absent allows every model, [] allows none. */
+    /** Absent allows every model; [] allows none. */
     poolModels?: string[];
 }
 export interface ProviderPreferences {
@@ -36,6 +36,9 @@ export interface ProviderPreferences {
     tools?: Partial<Record<SubscriptionTool, boolean>>;
     /** Claude only: overrides the plugin config's `claudePromptCacheTtl`; absent follows config. */
     promptCacheTtl?: PromptCacheTtlSetting;
+    /** Google AI Ultra Desktop OAuth credentials. Server-side only. */
+    oauthClientId?: string;
+    oauthClientSecret?: string;
 }
 export declare function validatePreferences(provider: ProviderId, input: unknown): ProviderPreferences;
 /** Durable user preferences, independent of expiring discovery caches. */
@@ -47,12 +50,18 @@ export declare class ProviderSettingsStore {
     get(provider: ProviderId): ProviderPreferences;
     visible(provider: ProviderId, model: string): boolean;
     modelName(provider: ProviderId, model: string, fallback: string): string;
-    contextWindow(model: string): number | undefined;
+    contextWindow(provider: ProviderId, model: string): number | undefined;
     /** Read on every request so saved changes apply to the next subagent request. */
     subagentSpeed(model: string): SubagentSpeedTier;
     /** The Settings-page Claude cache TTL; undefined follows the plugin config. Read per request, so no clone. */
     promptCacheTtl(): PromptCacheTtlSetting | undefined;
     /** Creation-time policy survives restarts and never changes an existing session. */
     toolEnabled(provider: ProviderId, tool: SubscriptionTool, createdAt?: number): boolean;
+    private persist;
+    setGoogleOAuth(input: {
+        clientId?: string;
+        clientSecret?: string;
+        clear?: boolean;
+    }): Promise<void>;
     set(provider: ProviderId, input: unknown): Promise<void>;
 }

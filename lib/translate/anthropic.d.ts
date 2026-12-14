@@ -167,6 +167,10 @@ export interface AnthropicMessagesAssembly {
  * the prefix each was produced after is computed here from the request being
  * built, so a changed system prompt, tool set or earlier message drops the
  * thinking that depended on it while the rest of the history is sent as before.
+ *
+ * Tool-call ids the Messages API refuses, such as the OpenAI Codex route's
+ * `call_…|fc_…`, go out in an accepted form that is the same on every request
+ * ({@link anthropicToolIds}); accepted ids and the stored history are unchanged.
  * @param messages - ordered conversation messages with resolved images.
  * @param replay - the request's route, model and request-level prefix;
  * omitted, no reasoning is replayed.

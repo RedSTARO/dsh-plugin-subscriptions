@@ -4,8 +4,9 @@
  * (`inflight`) and permanent-failure removal stay scoped to ONE account —
  * a revoked account deletes itself without touching its siblings.
  *
- * {@link AccountAwareAdapter} is the internal interface for discovering and
- * streaming through a particular login, both directly and as a tier member.
+ * {@link AccountAwareAdapter} is the internal interface the pool uses to
+ * stream through a specific account. A catalog model listed by several
+ * accounts failovers; one listed by a single account is pinned to it.
  */
 import { LlmAdapter } from '@deepseek-ai/dsh-llm';
 import type { GenerateOptions, LlmModelInfo, LlmResolvedModelInfo, StreamChunk } from '@deepseek-ai/dsh-llm';
@@ -22,11 +23,11 @@ interface TimedSession {
 /** An adapter that can stream through a named account (the pool's seam). */
 export interface AccountAwareAdapter extends LlmAdapter {
     /** Stream using the given account's credentials instead of the default. */
-    streamAccount(options: GenerateOptions, account: string, routeId?: string): AsyncIterable<StreamChunk>;
+    streamAccount(options: GenerateOptions, account: string): AsyncIterable<StreamChunk>;
     /**
      * The provider's own catalog: one account when `account` is set, otherwise
      * the union of every logged-in account (default first; later duplicates
-     * dropped). Provider-wide settings use the union; the picker lists accounts separately.
+     * dropped). The picker uses the union; pool assembly lists each account.
      * `preferCached` serves saved metadata without starting an interactive refresh.
      */
     listOwnModels(provider: string, account?: string, signal?: AbortSignal, preferCached?: boolean): Promise<readonly LlmModelInfo[]>;
@@ -65,8 +66,8 @@ export declare function unionAccountCatalogs(accounts: readonly string[], listOn
 export interface AccountStoreIo<S> {
     list(): Promise<AccountEntry<S>[]>;
     get(account?: string): Promise<S | undefined>;
-    save(account: string, session: S): Promise<void>;
-    remove(account: string): Promise<void>;
+    save(account: string, session: S, attempted?: S): Promise<void>;
+    remove(account: string, attempted?: S): Promise<void>;
     /** Resolve a legacy alias to the canonical account key. */
     resolve?(account: string): Promise<string>;
 }
@@ -101,8 +102,6 @@ export declare class AccountTokenManager<S extends TimedSession> {
     session(account?: string, forceRefresh?: boolean): Promise<S>;
     /** Resolve a legacy alias before it reaches any per-account manager or cache. */
     resolveAccount(account: string): Promise<string>;
-    /** Chat dispatch uses the concrete key, not the loose aliases accepted by config and tools. */
-    pinnedTokens(account: string | undefined): TokenManager<S>;
     /** Read an account's stored session without any refresh side effect. */
     peek(account?: string): Promise<S | undefined>;
     /** Whether a session is stored for the account (cheap; never refreshes). */

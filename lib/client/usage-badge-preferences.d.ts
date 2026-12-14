@@ -18,3 +18,16 @@ export declare function setQuotaDisplayMode(mode: QuotaDisplayMode): void;
 export declare function subscribeQuotaDisplayMode(notify: () => void): () => void;
 /** Shared React snapshot used by the settings control and every mounted badge. */
 export declare function useQuotaDisplayMode(): QuotaDisplayMode;
+/**
+ * Sidebar launcher visibility. Hiding removes only the sidebar row: the page
+ * stays registered and Settings → Subscriptions can still open it.
+ */
+export type SidebarEntryMode = 'shown' | 'hidden';
+/** Read the browser preference; blocked storage keeps the default launcher. */
+export declare function readSidebarEntry(): SidebarEntryMode;
+/** Save first, then notify; the settings control reports a rejected write. */
+export declare function setSidebarEntry(mode: SidebarEntryMode): void;
+/** Same-tab writes need a custom event; other tabs use the storage event. */
+export declare function subscribeSidebarEntry(notify: () => void): () => void;
+/** Shared React snapshot used by the settings control. */
+export declare function useSidebarEntry(): SidebarEntryMode;

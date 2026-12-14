@@ -68,6 +68,9 @@ export declare class PoolHealthRegistry {
     isMemberAvailable(provider: ProviderId, account: string, model: string, now?: number): boolean;
     /** Whether one registry key is clear right now. */
     isAvailable(key: string, now?: number): boolean;
+    /** The reason and recovery time for one key, while its cooldown is active. */
+    coolingRecord(key: string, now?: number): CoolingRecord | undefined;
+    private activeRecord;
     /** Park a member for `cooldownMs`; a longer existing cooldown wins. */
     markUnavailable(key: string, cooldownMs: number, reason: string, now?: number): void;
     /**

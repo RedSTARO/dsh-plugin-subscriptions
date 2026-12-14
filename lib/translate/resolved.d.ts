@@ -82,24 +82,35 @@ export declare function hostSupportsImageOffload(): boolean;
  * @param maxBase64Bytes - the route's budget for all inline image data.
  */
 export declare function requiredImageOffloadCount(messages: readonly TranslatableMessage[], maxBase64Bytes: number): number;
+/** Request-image target carrying every host generation's fields. */
+export interface ImageRequestProjection {
+    width: number;
+    height: number;
+    /** DSH 0.1.x pixel budget. */
+    maxPixels: number;
+    /** DSH 0.1.7–0.2.2 byte target. */
+    maxBytes: number;
+    /** DSH 0.2.3+ hard encoded-byte cap: the route's own limit. */
+    maxImageBytes: number;
+    /** DSH 0.2.3+ preferred encoded-byte target, never above `maxImageBytes`. */
+    imageTargetBytes: number;
+}
 /**
  * The request projection for one oversized image, or undefined when it fits.
  * An image is oversized when its long edge exceeds `maxEdge`, or when its
  * stored bytes exceed `softBytes`; the latter keeps its dimensions and is only
  * re-encoded. Hosts before DSH 0.1.7 read a pixel budget (`maxPixels`), later
- * ones the target edges (`width`/`height`); each validates only its own
- * fields, so one projection carries both.
+ * ones the target edges (`width`/`height`). DSH 0.2.3 split the byte budget
+ * into a hard cap (`maxImageBytes`) and a preferred target
+ * (`imageTargetBytes`) and rejects a target that lacks them; hosts before it
+ * read the single `maxBytes`. Each host validates only its own fields, so one
+ * projection carries all of them.
  */
 export declare function imageRequestTarget(ref: {
     width: number;
     height: number;
     bytes?: number;
-}, limit: ImageRequestLimit): {
-    width: number;
-    height: number;
-    maxPixels: number;
-    maxBytes: number;
-} | undefined;
+}, limit: ImageRequestLimit): ImageRequestProjection | undefined;
 /**
  * Read path of one stored image for the offload placeholder, so the model can
  * reopen an omitted image with its own tools as on the host's built-in routes.

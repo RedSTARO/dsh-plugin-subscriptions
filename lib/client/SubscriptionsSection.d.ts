@@ -1,8 +1,10 @@
 import type { ConnectionHandle } from '@deepseek-ai/dsh-api-remotes/client';
+import type { GoogleOAuthView } from '../auth/rpc.js';
 import type { SubscriptionsKey } from './locales.js';
 export { callSubscriptionsAuth } from './subscriptions-rpc.js';
 /** Subscription provider ids, fixed by the node half's OAuth adapters. */
-export type SubscriptionProvider = 'codex' | 'claude' | 'grok' | 'copilot' | 'antigravity';
+export type SubscriptionProvider = 'codex' | 'claude' | 'grok' | 'copilot' | 'google-ai-ultra';
+export type UsageProvider = Exclude<SubscriptionProvider, 'copilot' | 'google-ai-ultra'>;
 /** One logged-in account as answered by the `status` endpoint. */
 export interface AccountStatus {
     key: string;
@@ -12,7 +14,7 @@ export interface AccountStatus {
     isDefault: boolean;
 }
 /** One provider's login state as answered by the `status` endpoint. */
-export interface ProviderStatus {
+export interface ProviderStatus extends GoogleOAuthView {
     /** Picker selection; absent follows discovery, [] hides all model quotas. */
     visibleModels?: string[];
     displayName?: string;
@@ -102,17 +104,32 @@ export interface SubscriptionsSectionInjected {
     rpc: ConnectionHandle['rpc'];
     /** Section copy: translate a 'settings.subscriptions' key with `{name}` template params. */
     t: (key: SubscriptionsKey, params?: Record<string, unknown>) => string;
+    /** Selects the dashboard page; absent on hosts without the optional layout service. */
+    openUsageDashboard?: (() => void) | undefined;
 }
 /**
  * Props delivered by the slot outlet: the inject face spread flat (the
  * renderer erases the share boundary at the render call).
  */
-export type SubscriptionsSectionProps = Partial<SubscriptionsSectionInjected>;
-/** Sort the visible provider names within connected and disconnected groups. */
+export type SubscriptionsSectionProps = Partial<SubscriptionsSectionInjected> & {
+    /** Omit the pointer to the sidebar Usage page when already hosted inside it. */
+    hideUsageHint?: boolean;
+    /** Expand section max-width comfortably when rendered inside the full-width sidebar page. */
+    embedded?: boolean;
+    /** Close the Settings panel; the shell supplies it, embedded renders do not get one. */
+    close?: () => void;
+};
+/** Sort connected providers first, then by their display names. */
 export declare function sortedSubscriptionProviders(statuses: Partial<Record<SubscriptionProvider, ProviderStatus>>): {
     id: SubscriptionProvider;
     name: string;
 }[];
+export declare function GoogleOAuthSettings({ status, rpc, t, refresh }: {
+    status: ProviderStatus | undefined;
+    rpc: NonNullable<SubscriptionsSectionInjected['rpc']>;
+    t: SubscriptionsSectionInjected['t'];
+    refresh: () => Promise<void>;
+}): import("react").JSX.Element;
 /** The CLI version a route presents, beside the provider name; nothing for routes without one. */
 export declare function ClientVersionTag({ clientVersion, t }: {
     clientVersion: ProviderStatus['clientVersion'];
