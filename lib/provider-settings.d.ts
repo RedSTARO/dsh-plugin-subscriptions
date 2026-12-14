@@ -4,6 +4,7 @@ export declare const PROVIDER_TOOLS: {
     readonly claude: readonly [];
     readonly grok: readonly ["image_generate", "video_generate", "x_search"];
     readonly copilot: readonly [];
+    readonly antigravity: readonly [];
     readonly 'google-ai-ultra': readonly [];
 };
 export type SubscriptionTool = 'image_generate' | 'video_generate' | 'x_search' | 'web_search';

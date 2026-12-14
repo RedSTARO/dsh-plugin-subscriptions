@@ -3,7 +3,7 @@ import type { GoogleOAuthView } from '../auth/rpc.js';
 import type { SubscriptionsKey } from './locales.js';
 export { callSubscriptionsAuth } from './subscriptions-rpc.js';
 /** Subscription provider ids, fixed by the node half's OAuth adapters. */
-export type SubscriptionProvider = 'codex' | 'claude' | 'grok' | 'copilot' | 'google-ai-ultra';
+export type SubscriptionProvider = 'codex' | 'claude' | 'grok' | 'copilot' | 'antigravity' | 'google-ai-ultra';
 export type UsageProvider = Exclude<SubscriptionProvider, 'copilot' | 'google-ai-ultra'>;
 /** One logged-in account as answered by the `status` endpoint. */
 export interface AccountStatus {

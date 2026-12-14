@@ -73,6 +73,7 @@
 | `claude` | Claude Pro / Max | 从 `api.anthropic.com/v1/models` 实时获取；自动导入 Claude Code 凭据或浏览器 OAuth | 5 小时、每周及按模型每周窗口（`api.anthropic.com/api/oauth/usage`） |
 | `grok` | X Premium (xAI) | 从 `api.x.ai/v1/models` 实时获取对话模型 + Grok CLI 推理档与上下文档位；浏览器 OAuth | 共享每周额度与订阅档位（`cli-chat-proxy.grok.com/v1/billing`） |
 | `copilot` | GitHub Copilot | 从 `api.githubcopilot.com/models` 实时获取（`/chat/completions` 与 `/responses` 双协议）；GitHub OAuth 设备码 | Copilot 未提供用量接口 |
+| `antigravity` | Gemini (Antigravity) | 在订阅设置中单独登录 Google，按账号获取可用模型。无需选择 Ultra；如未配置项目，请先完成 Antigravity 初始化 | 账号配额 |
 | `google-ai-ultra` | Google AI Ultra | 固定 Gemini 目录，使用 Interactions API 和浏览器 OAuth | 无用量查询接口 |
 
 > Google AI Ultra 可使用内置桌面应用 OAuth 客户端直接登录。自定义凭据按以下顺序查找：**设置 → 订阅 → Google AI Ultra → 编辑 OAuth 覆盖设置**、`config.googleAiUltra`、环境变量 `GOOGLE_AI_ULTRA_CLIENT_ID` 和 `GOOGLE_AI_ULTRA_CLIENT_SECRET`，最后使用内置客户端。每个覆盖层都必须同时提供客户端 ID 和密钥。清除界面中的覆盖设置后，会使用下一层已配置的凭据或内置客户端。详见[配置与存储](docs/configuration-and-storage.zh.md#googleaiultra-配置项)。

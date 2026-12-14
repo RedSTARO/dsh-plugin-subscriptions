@@ -1,6 +1,6 @@
 import { type EcPrivateJwk } from '../providers/google-ai-ultra-dpop.js';
 /** Provider routes this plugin can serve. */
-export type ProviderId = 'codex' | 'claude' | 'grok' | 'copilot' | 'google-ai-ultra';
+export type ProviderId = 'codex' | 'claude' | 'grok' | 'copilot' | 'antigravity' | 'google-ai-ultra';
 /** Every provider route, in display order. */
 export declare const PROVIDER_IDS: readonly ProviderId[];
 /** Stored ChatGPT/Codex subscription session. */
@@ -62,6 +62,15 @@ export interface CopilotSession {
     /** GitHub login name, for the status display. */
     account?: string;
 }
+export interface AntigravitySession {
+    accessToken: string;
+    refreshToken: string;
+    expiresAt: number;
+    projectId: string;
+    account?: string;
+    plan?: string;
+    scopes?: string;
+}
 /** OAuth session for Google AI Ultra's Interactions API. */
 export interface GoogleAiUltraSession {
     accessToken: string;
@@ -90,10 +99,11 @@ export interface SessionMap {
     claude?: ProviderAccounts<ClaudeSession>;
     grok?: ProviderAccounts<GrokSession>;
     copilot?: ProviderAccounts<CopilotSession>;
+    antigravity?: ProviderAccounts<AntigravitySession>;
     'google-ai-ultra'?: ProviderAccounts<GoogleAiUltraSession>;
 }
 /** Any stored session, for provider-agnostic plumbing. */
-export type StoredSession = CodexSession | ClaudeSession | GrokSession | CopilotSession | GoogleAiUltraSession;
+export type StoredSession = CodexSession | ClaudeSession | GrokSession | CopilotSession | AntigravitySession | GoogleAiUltraSession;
 /** The session type one provider stores. */
 export type SessionOf<K extends ProviderId> = NonNullable<SessionMap[K]>['accounts'][string];
 /** One account entry as returned by {@link listAccounts} (default first). */

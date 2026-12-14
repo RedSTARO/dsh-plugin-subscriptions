@@ -14,6 +14,9 @@ test('bundled settings renders API actions and panels alongside OAuth',()=>{
  const tree=entry.type(entry.props);
  function* walk(x){if(Array.isArray(x)){for(const y of x)yield* walk(y)}else if(x?.props){yield x;yield* walk(x.props.children)}}
  const panels=[...walk(tree)].filter(n=>n.props['data-subscription-provider']);
+ for (const id of ['antigravity','google-ai-ultra']) {
+   assert.equal(panels.filter(n=>n.props['data-subscription-provider']===id).length,1,id);
+ }
  for(const id of ['codex','claude','deepseek']){
  const panel=panels.find(n=>n.props['data-subscription-provider']===id);
  assert.ok(panel,id);assert.ok([...walk(panel)].some(n=>n.props.className==='dsh-api-keys ak-header'),id);

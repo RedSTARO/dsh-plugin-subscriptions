@@ -15,11 +15,12 @@ import type { PromptCacheTtl } from './translate/anthropic.js';
 import type { CliVersion, NpmCliVersionCache } from './providers/npm-cli-version.js';
 export type { AccountPreferences, ProviderPreferences } from './provider-settings.js';
 import type { PoolMemberRef } from './providers/pool-family.js';
+import type { AntigravityRuntimeConfig } from './providers/antigravity.js';
 import type { GoogleAiUltraConfig } from './providers/google-ai-ultra-oauth.js';
 export type { ModelEntry, ProviderUsage, UsageWindow } from './providers/common.js';
 export type { RateLimitConfig, RateLimitWait } from './providers/rate-limit.js';
 export type { ProviderStatus } from './auth/rpc.js';
-export type { GoogleAiUltraSession, ClaudeSession, CodexSession, CopilotSession, GrokSession, ProviderId } from './auth/store.js';
+export type { AntigravitySession, GoogleAiUltraSession, ClaudeSession, CodexSession, CopilotSession, GrokSession, ProviderId } from './auth/store.js';
 export declare const name = "dsh-plugin-subscriptions";
 export declare const inject: string[];
 /** Default maximum provider idle time while one stream read is outstanding. */
@@ -59,8 +60,10 @@ export interface Config {
         claude?: ModelEntry[];
         grok?: ModelEntry[];
         copilot?: ModelEntry[];
+        antigravity?: ModelEntry[];
         'google-ai-ultra'?: ModelEntry[];
     };
+    antigravity?: AntigravityRuntimeConfig & { clientId?: string; clientSecret?: string };
     /** Google AI Ultra Desktop OAuth credentials and optional Interactions API base URL. */
     googleAiUltra?: GoogleAiUltraConfig;
     /** Same-subscription account pools (and optional extra tier models). */
