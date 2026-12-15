@@ -27,6 +27,32 @@ for(const mode of ['preflight','runtime']) {
 }
 test('unknown plans never match',async()=>{const {calls,run}=setup('same-plan','runtime',[]);await assert.rejects(run(),{code:'RATE_LIMIT'});assert.deepEqual(calls,['a']);});
 
+for (const order of [['plus', 'pro'], ['pro', 'plus']]) {
+  test(`auto: a Pro transport failure never inherits the Plus cooldown (${order})`, async () => {
+    const calls = [];
+    const members = order.map(account => ({ provider: 'codex', account, model: 'm' }));
+    const adapter = new PoolAdapter({
+      health: new PoolHealthRegistry(), usage: new PoolUsageTracker(() => undefined),
+      strategy: 'priority', switchPolicy: () => 'auto', onWarn() {},
+      adapters: { codex: { async *streamAccount(_, account) {
+        calls.push(account);
+        if (account === 'plus') throw new LlmError('limit', 'RATE_LIMIT', {providerRetryAfterMs: 14976488});
+        if (calls.filter(a => a === 'pro').length <= 2) throw new LlmError('network', 'TRANSPORT');
+        yield { type: 'text', text: 'pro' };
+      } } },
+    });
+    const run = () => adapter.streamMembers({provider:'codex', model:'m', sessionId:'s', messages:[]}, members).next();
+    for (let i = 0; i < 2; i++) await assert.rejects(run(), error => {
+      assert.equal(error.failure.providerRetryAfterMs, undefined);
+      assert.equal(error.code, 'TRANSPORT');
+      assert.doesNotMatch(error.message, /recovers in/);
+      return true;
+    });
+    assert.equal((await run()).value.text, 'pro');
+    assert.deepEqual(calls, [...order, 'pro', 'pro']);
+  });
+}
+
 test('sticky pins only after success and changing default account unblocks wait/manual', async () => {
   let preferred = 'a';
   let aExhausted = true;
