@@ -40,3 +40,24 @@ test('global quota preference overrides the profile and survives a reload', asyn
   }
   assert.equal(new ProviderSettingsStore(path).getQuotaStrategy('manual'), 'wait');
 });
+
+test('per-provider quotaStrategy overrides global default and reverts when cleared', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'quota-provider-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'settings.json');
+  const store = new ProviderSettingsStore(path);
+  await store.setQuotaStrategy('wait');
+  await store.set('codex', { quotaStrategy: 'same-plan', displayName: 'Work Codex' });
+  await store.set('grok', { quotaStrategy: 'auto' });
+
+  const reloaded = new ProviderSettingsStore(path);
+  assert.equal(reloaded.getQuotaStrategy('manual'), 'wait');
+  assert.equal(reloaded.getQuotaStrategy('manual', 'codex'), 'same-plan');
+  assert.equal(reloaded.getQuotaStrategy('manual', 'grok'), 'auto');
+  assert.equal(reloaded.getQuotaStrategy('manual', 'claude'), 'wait');
+
+  // Clearing per-provider override falls back to global default.
+  await reloaded.set('codex', { displayName: 'Work Codex' });
+  assert.equal(new ProviderSettingsStore(path).getQuotaStrategy('manual', 'codex'), 'wait');
+  assert.throws(() => reloaded.set('codex', { quotaStrategy: 'invalid' }), /quotaStrategy/);
+});

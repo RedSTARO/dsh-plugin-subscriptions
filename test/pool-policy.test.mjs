@@ -26,3 +26,83 @@ for(const mode of ['preflight','runtime']) {
   });
 }
 test('unknown plans never match',async()=>{const {calls,run}=setup('same-plan','runtime',[]);await assert.rejects(run(),{code:'RATE_LIMIT'});assert.deepEqual(calls,['a']);});
+
+test('sticky pins only after success and changing default account unblocks wait/manual', async () => {
+  let preferred = 'a';
+  let aExhausted = true;
+  const calls = [];
+  const members = ['a', 'b'].map(account => ({ provider: 'codex', account, model: 'm' }));
+  const usage = new PoolUsageTracker((p, a) => async () => ({
+    windows: [{ kind: 'weekly', usedPercent: a === 'a' && aExhausted ? 100 : 2, resetsAt: Date.now() + 60000 }],
+  }));
+  const adapter = new PoolAdapter({
+    usage,
+    health: new PoolHealthRegistry(),
+    strategy: 'priority',
+    switchPolicy: () => 'wait',
+    adapters: {
+      codex: {
+        async *streamAccount(options, account) {
+          calls.push(account);
+          if (account === 'a' && aExhausted) throw new LlmError('limit', QUOTA_EXCEEDED_CODE, { providerRetryAfterMs: 60000 });
+          yield { type: 'text', text: `ok-${account}` };
+        },
+      },
+    },
+    defaultAccount: async () => preferred,
+    accountPlans: async () => new Map([['a', 'plus'], ['b', 'pro']]),
+    onWarn() {},
+  });
+
+  // 1) Initial failure does not lock sticky onto a; switching default to b immediately succeeds.
+  await assert.rejects(adapter.streamMembers({ model: 'm', sessionId: 's1', provider: 'codex', messages: [] }, members).next(), { code: 'RATE_LIMIT' });
+  preferred = 'b';
+  const res1 = await adapter.streamMembers({ model: 'm', sessionId: 's1', provider: 'codex', messages: [] }, members).next();
+  assert.equal(res1.value.text, 'ok-b');
+
+  // 2) After a succeeds on s2 (sticky pinned to a), a later runs out of quota; switching default to b rescues s2 immediately.
+  aExhausted = false;
+  preferred = 'a';
+  const res2 = await adapter.streamMembers({ model: 'm', sessionId: 's2', provider: 'codex', messages: [] }, members).next();
+  assert.equal(res2.value.text, 'ok-a');
+  aExhausted = true;
+  await assert.rejects(adapter.streamMembers({ model: 'm', sessionId: 's2', provider: 'codex', messages: [] }, members).next(), { code: 'RATE_LIMIT' });
+  preferred = 'b';
+  const res3 = await adapter.streamMembers({ model: 'm', sessionId: 's2', provider: 'codex', messages: [] }, members).next();
+  assert.equal(res3.value.text, 'ok-b');
+  assert.deepEqual(calls, ['b', 'a', 'a', 'b']);
+});
+
+test('switchPolicy receives provider so different providers can use independent policies', async () => {
+  const seenProviders = [];
+  const calls = [];
+  const membersFor = provider => ['a', 'b'].map(account => ({ provider, account, model: 'm' }));
+  const usage = new PoolUsageTracker((p, a) => async () => ({
+    windows: [{ kind: 'weekly', usedPercent: a === 'a' ? 100 : 2, resetsAt: Date.now() + 60000 }],
+  }));
+  const makeAdapter = provider => ({
+    async *streamAccount(_options, account) {
+      calls.push(`${provider}:${account}`);
+      yield { type: 'text', text: `${provider}:${account}` };
+    },
+  });
+  const adapter = new PoolAdapter({
+    usage,
+    health: new PoolHealthRegistry(),
+    strategy: 'priority',
+    switchPolicy: provider => {
+      seenProviders.push(provider);
+      return provider === 'codex' ? 'wait' : 'auto';
+    },
+    adapters: { codex: makeAdapter('codex'), grok: makeAdapter('grok') },
+    defaultAccount: async () => 'a',
+    accountPlans: async () => new Map([['a', 'plus'], ['b', 'pro']]),
+    onWarn() {},
+  });
+
+  await assert.rejects(adapter.streamMembers({ model: 'm', sessionId: 's', provider: 'codex', messages: [] }, membersFor('codex')).next(), { code: 'RATE_LIMIT' });
+  const grokRes = await adapter.streamMembers({ model: 'm', sessionId: 's', provider: 'grok', messages: [] }, membersFor('grok')).next();
+  assert.equal(grokRes.value.text, 'grok:b');
+  assert.deepEqual(seenProviders, ['codex', 'grok']);
+  assert.deepEqual(calls, ['grok:b']);
+});
