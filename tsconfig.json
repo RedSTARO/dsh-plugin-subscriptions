@@ -12,7 +12,7 @@
     "skipLibCheck": true,
     "declaration": true,
     "stripInternal": true,
-    "outDir": "lib",
+    "outDir": "dist/upstream",
     "rootDir": "src",
     "types": ["node"]
   },

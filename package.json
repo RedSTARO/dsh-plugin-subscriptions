@@ -4,7 +4,7 @@
   "private": true,
   "description": "DeepSeek Harness subscriptions with ChatGPT, Claude, Grok, GitHub Copilot, Gemini (Antigravity), Google AI Ultra and local API key management",
   "engines": {
-    "dsh": ">=0.2.2-rc.5 <0.4.0-0"
+    "dsh": ">=0.2.2-rc.5 <0.4.0-0 || 0.4.0-rc.1"
   },
   "license": "MIT",
   "repository": {
@@ -40,8 +40,9 @@
     "./icon": "./icon.svg"
   },
   "files": [
-    "lib",
-    "locale",
+    "lib/**/*.js",
+    "lib/**/*.d.ts",
+    "locale/*.json",
     "icon.svg",
     "cordis.patch.yml"
   ],
@@ -83,7 +84,9 @@
     "undici": "^7.0.0"
   },
   "scripts": {
-    "build": "node scripts/build-client.mjs && node --check lib/index.js && node --check lib/api-key-adapter.js && node --check lib/api-key-store.js && node --check lib/api-key-catalog.js && node --check lib/api-key-models.js",
+    "build": "node --experimental-vm-modules scripts/check-host.mjs && node scripts/build-client.mjs",
+    "test:build": "node --test test/build.test.mjs",
+    "test:dsh": "node --experimental-vm-modules test/dsh-runtime.mjs",
     "test": "node --test test/*.test.mjs",
     "prepack": "npm run build"
   }

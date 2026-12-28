@@ -13,9 +13,20 @@ const manifest = require('dsh-plugin-subscriptions/package.json') as {
 const peers = Object.entries(manifest.peerDependencies).filter(([name]) =>
   name === '@deepseek-ai/dsh' || name.startsWith('@deepseek-ai/dsh-'))
 
-const supportedRange = '>=0.2.0-rc.2 || >=0.2.1-0 || >=0.2.2-0'
+const supportedRange = '>=0.2.0-rc.2 || >=0.2.1-0 || >=0.2.2-0 || >=0.2.3-0'
 
-test('all DSH peers share the minimum-only compatibility policy without an engines override', () => {
+test('DSH host admission is bounded independently of the peer ranges', () => {
+  const range = manifest.engines?.dsh
+  assert.equal(range, '>=0.2.2-rc.5 <0.4.0-0 || 0.4.0-rc.1')
+  for (const version of ['0.2.2-rc.5', '0.3.0-rc.2', '0.3.0', '0.4.0-rc.1']) {
+    assert.equal(semver.satisfies(version, range, { includePrerelease: true }), true, version)
+  }
+  for (const version of ['0.2.2-rc.4', '0.4.0-alpha.3', '0.4.0-rc.2', '0.4.0', '1.0.0']) {
+    assert.equal(semver.satisfies(version, range, { includePrerelease: true }), false, version)
+  }
+})
+
+test('all DSH peers share the minimum-only compatibility policy', () => {
   assert.deepEqual(peers.map(([name]) => name).sort(), [
     '@deepseek-ai/dsh-attachment',
     '@deepseek-ai/dsh-home-paths',
@@ -23,8 +34,6 @@ test('all DSH peers share the minimum-only compatibility policy without an engin
     '@deepseek-ai/dsh-tools',
     '@deepseek-ai/dsh-web',
   ])
-  assert.equal(manifest.engines?.dsh, undefined,
-    'an engines.dsh override requires testing that host admission range too')
   for (const [name, range] of peers) {
     assert.equal(range, supportedRange, name)
   }

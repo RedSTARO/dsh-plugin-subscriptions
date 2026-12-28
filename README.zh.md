@@ -93,34 +93,7 @@
 
 ## 安装
 
-> **DSH 兼容性**：要求 DSH `>=0.2.0-rc.2`（不再支持 DSH `0.1.x`）。Peer 版本范围策略详见 [开发与兼容性指南](docs/development.zh.md)。
-
-从 npm 安装（预构建产物，无需构建脚本授权）：
-
-```sh
-dsh plugin --profile web add dsh-plugin-subscriptions
-```
-
-或从 GitHub 源码安装：
-
-```sh
-dsh plugin --profile web add github:V1ki/dsh-plugin-subscriptions
-```
-
-Git 安装会在安装阶段编译源码，pnpm 会提示在 profile 的 `pnpm-workspace.yaml` 中允许该包的构建脚本（仅对信任的包授权），添加后重新执行 `add`：
-
-```yaml
-allowBuilds:
-  dsh-plugin-subscriptions: true
-```
-
-从本地检出安装：
-
-```sh
-git clone https://github.com/V1ki/dsh-plugin-subscriptions.git
-cd dsh-plugin-subscriptions && pnpm install && pnpm build
-dsh plugin --profile web add ./dsh-plugin-subscriptions
-```
+本地私有版本包含专用的运行时快照，不等同于上游 npm 包或 GitHub 源码。先按[开发](#开发)一节构建，再在 DSH 插件管理器中选择本包目录。兼容范围以 `package.json` 的 `engines.dsh` 为准。构建和打包都不会安装、启用或重载插件。
 
 不安装进 profile 的 Headless 用法（先在 Web 界面完成登录 —— token 文件共用）：
 
@@ -131,15 +104,7 @@ dsh --profile headless --patch <检出目录>/overlay.yml "你的任务"
 
 ## 更新
 
-通过 npm 安装：
-
-```sh
-dsh plugin --profile web update --latest dsh-plugin-subscriptions
-```
-
-通过 GitHub 安装：重新执行 `dsh plugin --profile web add github:V1ki/dsh-plugin-subscriptions` 即可重新拉取并构建。本地 link 检出只需执行 `git pull && pnpm build`。
-
-无论哪种方式，更新后均需重启 `dsh web` 以加载新版本。
+更新时要保留完整检出目录（包括 `lib/`），再运行下方的离线检查。不要从不完整的 `src/` 编译后覆盖运行时快照。
 
 ## 使用
 
@@ -234,21 +199,40 @@ DSH profile 中的核心插件配置示例：
 - [模型池与限流机制](docs/pool-and-rate-limits.zh.md) —— 调度策略（`priority`、`quota_aware`、`quota_normalized`）、credits 兜底、冷却规则、429 等待与 Codex 重置卡
 - [用量追踪与看板](docs/usage-tracking.zh.md) —— 用量看板本地存储、额度周期追踪、状态栏缓存与多进程持久化
 - [图片账号调度](docs/image-account-pool.zh.md) —— `image_generate`（生图与改图）的多账号故障转移机制
-- [开发指南](docs/development.zh.md) —— DSH 兼容性策略、构建/测试/Playwright 回归脚本、目录结构与发布流程
+- [本地开发](#开发) —— 快照输入、离线检查与打包
 
 ## 开发
 
+在本目录使用 Node.js 24 与 npm。以下命令无需安装依赖，不需要 DSH 配置、相邻插件、网络或 TypeScript 工具链：
+
 ```sh
-pnpm install
-pnpm build     # tsc (lib/) + tsdown (lib/client.js 浏览器 bundle)
-pnpm test      # 编译后运行 node --test 单元测试
+npm run build
+npm run test:build
+npm pack --offline
 ```
 
-修改后执行 `pnpm build` 并重启 `dsh web` 生效。DSH 兼容性策略、离线 Playwright UI 回归测试、代码目录结构与 GitHub Actions 发布流程详见 [开发指南](docs/development.zh.md)。
+- **主机端**：以已提交的 `lib/index.js` 及其导入模块为准。构建用 Node 实验性的 VM 模块接口解析静态 ESM 依赖，不执行插件。运行时仍需要 DSH 平台提供的 peer 和 `undici`。
+- **客户端**：DSH 加载的是 `lib/client.js`，不是 `lib/client/index.js`。标记区外的加载器和注册代码是受版本控制的输入。仅标记区内的正文由 `lib/client/api-key-settings.js` 生成，修改时两者需同步。标记缺失或重复时构建报错，需人工核对快照；输出相同时不写文件。
+- **打包**：`prepack` 会再次构建。包中保留运行时 JS、类型声明、本地化、图标和补丁，不分发已过时的源映射。`test:build` 在隔离副本中验证构建和实际打包，不会执行完整的 `npm test` 套件或调用真实服务。
+- **历史源码**：`src/`、TypeScript 测试、pnpm 元数据和 tsdown 配置来自另一版上游，无法从零重建当前快照。旧编译配置的输出已与 `lib/` 分开；切勿将 `lib/` 当作临时构建目录清空。
+
+本包负责订阅路由、设置、用量展示和配套工具，不依赖其他本地插件，不承担独立模型选择器、提示词改写或通知策略的职责。
+
+### 版本与部署检查
+
+原有引擎范围仅追加 `0.4.0-rc.1`，未放开后续预发布或正式版。对每一份已安装的 CLI（已测 `0.3.0-rc.2` 和 `0.4.0-rc.1`），在具备本包运行时依赖 `undici` 7.x 的检出目录单独运行：
+
+```sh
+npm run test:dsh -- /path/to/node_modules/@deepseek-ai/dsh
+```
+
+该命令用指定 CLI 的公开接口和内存中的链接映射检查版本准入、主机静态导入、空目录注册与释放、客户端插槽声明。它不加载用户配置、不执行订阅插件，也不验证在线服务或页面渲染。
+
+DSH 的外部 `link:` 部署按 `peerDependencies` 解析平台包；直接用 Node 启动检出目录可能误用旧开发依赖。隔离部署可向 DSH 插件管理器提供上述 `npm pack --offline` 生成的 `.tgz` 绝对路径，避免携带开发目录的 `node_modules`。打包本身不包含 `undici`，部署环境需能满足该依赖。
 
 ## 相关插件
 
-本插件负责提供订阅模型路由与配套工具，审批策略与侧边栏图标由独立插件提供：
+以下第三方项目均为可选项，本包不依赖它们：
 
 - [`dsh-plugin-auto-review`](https://github.com/delef/dsh-plugin-auto-review) —— 面向 DSH 工具审批的 provider 原生自动审查。在本插件注册的 `codex` / `grok` 路由（或兼容路由）之上通过 `ctx.llm.stream()` 复现 Codex Guardian 与 Grok 提权审查逻辑，不接触账号与凭据。安装：`dsh plugin --profile web add dsh-plugin-auto-review`。
 - [`dsh-sidebar-session-provider-icon`](https://github.com/prgrmrwy/dsh-sidebar-session-provider-icon) —— 在侧边栏每个会话标题前绘制输入框当前选中模型的品牌 logo，一眼区分 `codex`、`claude`、`grok`、`copilot` 或聚合路由。读取 DSH 自身的模型选择状态（历史会话回退至最近一次请求），不直接请求模型提供商。安装：`dsh plugin --profile web add dsh-sidebar-session-provider-icon`。

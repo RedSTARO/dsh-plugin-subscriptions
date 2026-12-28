@@ -1,11 +1,11 @@
 /**
+ * Historical upstream config, not the build for this snapshot. Never emit
+ * into lib/: this checkout does not have matching TypeScript for that tree.
  * Standalone tsdown config for the browser client bundle, replicating the
  * deepseek-harness closure-factory recipe (packages/client/tsdown.client.ts,
  * function clientConfig) for this out-of-tree plugin: the bundle calls
  * window.__ModuleLoader__.load({id, factory}) and resolves externals through
- * the injected require (the shell's loader module table). The node half
- * (lib/index.js) is emitted by tsc, not here — `clean` stays off so this
- * bundle never wipes it.
+ * the injected require (the shell's loader module table).
  */
 import { defineConfig } from 'tsdown'
 
@@ -41,12 +41,10 @@ const GENERATED_REMOTE = /^@deepseek-ai\/dsh-[a-z0-9]+(?:-[a-z0-9]+)*\/remote$/
 export default defineConfig({
   name: 'dsh-plugin-subscriptions/client',
   entry: { client: 'src/client/index.ts' },
-  // Single lib/ artifact dir shared with the tsc-emitted node half;
-  // entryFileNames pins the bundle at exactly lib/client.js.
-  outDir: 'lib',
+  outDir: 'dist/upstream',
   format: 'cjs',
   platform: 'browser',
-  // Types ship from tsc (lib/client/index.d.ts); dts here would wrap the
+  // Types come from tsc; dts here would wrap the
   // banner/footer into .d.cts and break parsing.
   dts: false,
   sourcemap: true,

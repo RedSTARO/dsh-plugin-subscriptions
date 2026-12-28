@@ -93,34 +93,7 @@ See the [Provider Guide](docs/providers.md) for authentication, client-version d
 
 ## Install
 
-> **DSH compatibility:** Requires DSH `>=0.2.0-rc.2` (DSH `0.1.x` is no longer supported). See [Development & DSH compatibility](docs/development.md) for peer-range policy.
-
-Install from npm (prebuilt artifacts, no build script permission needed):
-
-```sh
-dsh plugin --profile web add dsh-plugin-subscriptions
-```
-
-Or install from GitHub sources:
-
-```sh
-dsh plugin --profile web add github:V1ki/dsh-plugin-subscriptions
-```
-
-Git installs compile on install, so pnpm prompts you to allow this package's build script in the profile's `pnpm-workspace.yaml` (only grant this to packages you trust), then re-run `add`:
-
-```yaml
-allowBuilds:
-  dsh-plugin-subscriptions: true
-```
-
-From a local checkout:
-
-```sh
-git clone https://github.com/V1ki/dsh-plugin-subscriptions.git
-cd dsh-plugin-subscriptions && pnpm install && pnpm build
-dsh plugin --profile web add ./dsh-plugin-subscriptions
-```
+This private checkout ships its own runtime snapshot. It is not interchangeable with the upstream npm or GitHub distribution. Use the [local build](#develop) and select this package directory in DSH's plugin manager. Compatibility is governed by `engines.dsh` in `package.json`. Building or packing does not install, activate or reload a plugin.
 
 Headless usage without installing into a profile (log in via the web UI first — the token file is shared):
 
@@ -131,15 +104,7 @@ dsh --profile headless --patch <checkout>/overlay.yml "your task"
 
 ## Update
 
-Installed from npm:
-
-```sh
-dsh plugin --profile web update --latest dsh-plugin-subscriptions
-```
-
-Installed from GitHub: re-run `dsh plugin --profile web add github:V1ki/dsh-plugin-subscriptions` to re-fetch and rebuild. From a linked local checkout, run `git pull && pnpm build`.
-
-Restart `dsh web` after updating so the new version loads.
+Update the complete checkout, including `lib/`, then run the offline checks below. Do not replace the snapshot with a partial rebuild from `src/`.
 
 ## Use
 
@@ -234,21 +199,40 @@ An optional per-plugin override remains available in **Settings → Subscription
 - [Model Pools & Rate Limits](docs/pool-and-rate-limits.md) — scheduling strategies (`priority`, `quota_aware`, `quota_normalized`), credits fallback, cooldowns, 429 window waiting & Codex reset cards
 - [Usage Tracking & Dashboard](docs/usage-tracking.md) — Usage Dashboard storage, quota-cycle tracking, status-bar badge caching & multi-process durability
 - [Image Account Scheduling](docs/image-account-pool.md) — multi-account failover for `image_generate` (generation & editing)
-- [Development Guide](docs/development.md) — DSH compatibility policy, build/test/Playwright regression scripts, repository layout & release workflow
+- [Local development](#develop) — snapshot inputs, offline checks and packaging
 
 ## Develop
 
+Run in this directory with Node.js 24 and npm. No install, DSH profile, sibling plugins, network or TypeScript toolchain is needed for these commands:
+
 ```sh
-pnpm install
-pnpm build     # tsc (lib/) + tsdown (lib/client.js browser bundle)
-pnpm test      # node --test over compiled unit specs
+npm run build
+npm run test:build
+npm pack --offline
 ```
 
-Restart `dsh web` after building to load changes. See [Development Guide](docs/development.md) for DSH compatibility policy, offline Playwright UI checks, repository layout, and the GitHub Actions release workflow.
+- **Host**: the checked-in `lib/index.js` and its local imports are authoritative. The build parses their static ESM graph with Node's experimental VM modules API, without executing the plugin. Runtime dependencies still include DSH platform peers and `undici`.
+- **Client**: DSH loads `lib/client.js`, not `lib/client/index.js`. The loader and registration code outside the marked section are tracked inputs. Only the section body is generated, from `lib/client/api-key-settings.js`. Keep both files in sync. A missing or ambiguous marker fails the build; review the snapshot rather than guessing where to insert code. Identical output is not rewritten.
+- **Packaging**: `prepack` repeats the build. The tarball includes runtime JavaScript, declarations, locales, icon and patch, but not the outdated source map. `test:build` checks the package in an isolated copy. It does not run the broader `npm test` suite or exercise live services.
+- **Historical sources**: `src/`, TypeScript specs, pnpm metadata and tsdown configs are from a different upstream revision. They cannot regenerate this snapshot from scratch. The legacy compiler outputs are kept outside `lib/`; never clean that directory as build output.
+
+The plugin owns its subscription routes, settings, usage displays and tools. It requires no other local plugin and does not implement separate model-picker, prompt-rewrite or notification policies.
+
+### Runtime and deployment checks
+
+Only `0.4.0-rc.1` was added to the existing engine range, not future prereleases or stable 0.4. Run this check separately for each installed CLI (tested on `0.3.0-rc.2` and `0.4.0-rc.1`) from a checkout with the plugin's runtime dependency `undici` 7.x available:
+
+```sh
+npm run test:dsh -- /path/to/node_modules/@deepseek-ai/dsh
+```
+
+This checks admission, static host imports, registration and disposal of an empty catalog, and client slot declarations using the specified CLI and an in-memory link mapping. It does not load a user profile, run subscription code, contact providers or render the UI.
+
+DSH resolves platform peers for an external `link:` from the runtime table. Running Node directly in the checkout may pick up older development packages. For an isolated deployment, pass the absolute `.tgz` path produced by `npm pack --offline` to the DSH plugin manager. This excludes development `node_modules`; the deployment still needs to satisfy the `undici` dependency.
 
 ## Related Plugins
 
-This plugin supplies model routes and subscription tools; approval policies and sidebar branding live in separate plugins:
+Optional third-party projects, not dependencies of this checkout:
 
 - [`dsh-plugin-auto-review`](https://github.com/delef/dsh-plugin-auto-review) — provider-native automatic review for DSH tool approvals. Reproduces Codex Guardian and Grok escalation logic on top of the `codex` / `grok` routes registered here (or compatible routes) via `ctx.llm.stream()`, without touching accounts or credentials. Install with `dsh plugin --profile web add dsh-plugin-auto-review`.
 - [`dsh-sidebar-session-provider-icon`](https://github.com/prgrmrwy/dsh-sidebar-session-provider-icon) — draws the brand logo of the selected composer model beside each sidebar session title so `codex`, `claude`, `grok`, `copilot`, or aggregator sessions are recognizable at a glance. Reads DSH's model-selection state (with last-request fallback for historical sessions) without calling providers directly. Install with `dsh plugin --profile web add dsh-sidebar-session-provider-icon`.

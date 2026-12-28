@@ -1,10 +1,6 @@
 /**
- * Self-contained build for git installs (`dsh plugin add github:...` fetches
- * sources and runs this via `prepare`, without the monorepo context tsc
- * type-checking needs). Emits both faces as bundles with every @deepseek-ai
- * specifier external — they resolve from the dsh installation at runtime.
- * Local development uses `pnpm build` (tsc + tsdown) instead, which also
- * emits type declarations.
+ * Historical git-install experiment, not a lifecycle hook in this checkout.
+ * Keep its output separate from the tracked runtime snapshot in lib/.
  */
 import { defineConfig } from 'tsdown'
 import clientConfig from './tsdown.config.ts'
@@ -12,7 +8,7 @@ import clientConfig from './tsdown.config.ts'
 export default defineConfig([{
   name: 'dsh-plugin-subscriptions',
   entry: { index: 'src/index.ts' },
-  outDir: 'lib',
+  outDir: 'dist/upstream',
   format: ['esm'],
   platform: 'node',
   target: 'es2024',

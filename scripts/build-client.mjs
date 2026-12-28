@@ -1,30 +1,44 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { Script } from 'node:vm';
 
-// Keep the locally customized subscription loader factory; re-embed the API account controls.
-const path = new URL('../lib/client.js', import.meta.url);
+// The enclosing loader is a tracked input, not reproducible from src/.
+// Only the region body is generated. Never guess an insertion point on an
+// unknown upstream snapshot or silently change its registration code.
+const target = new URL('../lib/client.js', import.meta.url);
 const source = new URL('../lib/client/api-key-settings.js', import.meta.url);
-const start = '// #region local API Key settings\n';
-const end = '// #endregion local API Key settings\n';
-let bundle = readFileSync(path, 'utf8').replaceAll('\r\n', '\n');
-const snippet = readFileSync(source, 'utf8').trimEnd().replaceAll('\r\n', '\n');
-function replaceOnce(before, after) {
-    const index = bundle.indexOf(before);
-    if (index < 0 || bundle.indexOf(before, index + before.length) >= 0) throw new Error(`Unexpected subscription client layout: ${before}`);
-    bundle = bundle.slice(0, index) + after + bundle.slice(index + before.length);
+const marker = /^\/\/ #(end)?region local API Key settings(\r?\n|$)/gm;
+const browserModules = new Set(['react', 'react/jsx-runtime', 'react-dom', '@deepseek-ai/dsh-client-ui-primitives']);
+
+function readLocal(url) {
+    if (realpathSync(url) !== fileURLToPath(url)) throw new Error(`Unexpected symlink: ${url.href}`);
+    return readFileSync(url, 'utf8');
 }
-const registration = '\tconst SubscriptionSettings = registerApiKeyClient(ctx, connection.rpc, SubscriptionsSection);';
-if (!bundle.includes(registration)) {
-    replaceOnce('\tconst connection = ctx.get("connection");', `\tconst connection = ctx.get("connection");\n${registration}`);
-    replaceOnce('\t}, SubscriptionsSection));', '\t}, SubscriptionSettings));');
+
+function render(snapshot, snippet) {
+    const [start, end, extra] = snapshot.matchAll(marker);
+    if (!start || !end || extra || start[1] || !end[1] || !snippet.trim() || snippet.match(marker)) {
+        throw new Error('Invalid client region: expected one ordered marker pair and a non-empty snippet');
+    }
+    const prefix = snapshot.slice(0, start.index + start[0].length);
+    const suffix = snapshot.slice(end.index);
+    const newline = start[2];
+    const bundle = prefix + snippet.trimEnd().replaceAll(/\r?\n/g, newline) + newline + suffix;
+    if (prefix.split('const SubscriptionSettings = registerApiKeyClient(').length !== 2
+        || prefix.split('}, SubscriptionSettings));').length !== 2
+        || !snippet.includes('function registerApiKeyClient(')) {
+        throw new Error('Unexpected client registration; review the tracked snapshot');
+    }
+    // This snapshot uses only literal require() calls to DSH's browser module table.
+    if (/\bimport\s*\(/.test(bundle)) throw new Error('Unsupported client import()');
+    for (const [, argument] of bundle.matchAll(/\brequire\s*\(([^)]*)\)/g)) {
+        const name = /^\s*(['"])([^'"]+)\1\s*$/.exec(argument)?.[2];
+        if (!browserModules.has(name)) throw new Error('Unsupported client require()');
+    }
+    new Script(bundle, { filename: 'lib/client.js' });
+    return bundle;
 }
-const section = `${start}${snippet}\n${end}`;
-if (bundle.includes(start)) {
-    const endAt = bundle.indexOf(end);
-    if (endAt < bundle.indexOf(start)) throw new Error('Missing API Key settings end marker');
-    replaceOnce(bundle.slice(bundle.indexOf(start), endAt + end.length), section);
-} else replaceOnce('exports.apply = apply;', `${section}exports.apply = apply;`);
-// The upstream map does not describe the appended code.
-bundle = bundle.replace(/\n\/\/# sourceMappingURL=client\.js\.map\s*$/, '\n');
-new Script(bundle, { filename: 'lib/client.js' });
-writeFileSync(path, bundle);
+
+const snapshot = readLocal(target);
+const output = render(snapshot, readLocal(source));
+if (snapshot !== output) writeFileSync(target, output);
