@@ -15,8 +15,16 @@ function setup(policy, mode='preflight', plans=['plus','pro','plus']) {
   return {calls,run:(pool=members)=>adapter.streamMembers({model:'m',sessionId:'s',provider:'codex',messages:[]},pool).next()};
 }
 for(const mode of ['preflight','runtime']) {
-  for(const policy of ['auto','same-plan']) test(`${mode}: ${policy} limits candidates`,async()=>{
-    const {calls,run}=setup(policy,mode);await run();assert.deepEqual(calls,[...(mode==='runtime'?['a']:[]),policy==='auto'?'b':'c']);
+  for(const policy of ['auto','same-plan']) test(`${mode}: ${policy} uses the other Plus before Pro`,async()=>{
+    const {calls,run}=setup(policy,mode);await run();assert.deepEqual(calls,[...(mode==='runtime'?['a']:[]),'c']);
+  });
+  test(`${mode}: only auto crosses plans when no other Plus can serve`, async () => {
+    const auto = setup('auto', mode, ['plus','pro','pro']);
+    await auto.run();
+    assert.deepEqual(auto.calls, mode === 'runtime' ? ['a','b'] : ['b']);
+    const samePlan = setup('same-plan', mode, ['plus','pro','pro']);
+    await assert.rejects(samePlan.run(), {code:'RATE_LIMIT'});
+    assert.deepEqual(samePlan.calls, mode === 'runtime' ? ['a'] : []);
   });
   for(const policy of ['wait','manual'])test(`${mode}: ${policy} never spends Pro`,async()=>{
     const {calls,run}=setup(policy,mode);for(let i=0;i<2;i++)await assert.rejects(run(),error=>{

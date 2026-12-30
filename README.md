@@ -119,7 +119,11 @@ Update the complete checkout, including `lib/`, then run the offline checks belo
 
 Every provider supports multiple accounts via **Add account** (Claude offers **Browser authorization** and **Import Claude Code** separately so OAuth accounts refresh independently without colliding on the CLI Keychain). Accounts are keyed by identity (email / login, or workspace+user for Codex); the ★ default account serves direct routes.
 
-When a provider has **two or more accounts**, the picker shows the deduplicated union of their catalogs: shared models automatically fail over across accounts (sticky per session to preserve prompt caches), while account-only models route directly to the account that offers them. All pool strategies skip members whose applicable window is at `≥100%` unless a Codex account still reports remaining purchased credits — credit-funded Codex accounts remain available as a last resort after accounts with included quota.
+Select a shared model under **Account Pool** to use the routing policy. An independent `account · model` entry stays pinned. The pool only uses accounts that are included in the LLM pool and allow the selected model.
+
+With **Codex → Manage → Pool routing policy → Auto-switch all pooled accounts**, requests for the same model use included quota in order: **Plus → Pro Lite → Pro → other or unknown plans**. The existing scheduling and session preferences apply within each tier. Even a Plus account with 1% left precedes Pro Lite. An exhausted five-hour or weekly window, an active cooldown, or a 429 before output moves the request to the next available account. Once a reset is confirmed, subsequent requests prefer the lower tier again. Purchased credits remain a last resort after all included quota.
+
+If a limit arrives after output has started, the pool keeps the cooldown on that account. With an eligible alternative, DSH can retry the failed step without waiting for that account’s reset. The pool never splices output from two accounts. Same-plan switching never crosses plans, and both pinned modes stay on one account. `rateLimit.wait` affects the host’s retry delay ceiling, not account selection.
 
 Open **Settings → Subscriptions → provider → Manage** to set account aliases, pool participation, model allowlists, and independent single-account model entries (which stay bound to one account without failover). See [Account & Model Management](docs/account-management.md) and [Model Pools & Rate Limits](docs/pool-and-rate-limits.md).
 
@@ -149,6 +153,7 @@ Core plugin configuration in your DSH profile:
     claudePromptCacheTtl: 5m          # Claude prompt-cache TTL: 5m (default) or 1h (also live-toggleable in Manage)
     claudeDeferTools: []              # Claude: literal tool names or prefix* patterns sent with defer_loading
     rateLimit:
+      strategy: auto                  # switch across pooled accounts; defaults to wait, overridable in Subscriptions
       wait: true                      # wait out disclosed 429 reset windows (default)
       maxWaitMs: 21600000             # 6 h ceiling (covers a 5-hour session window)
     models:                           # optional catalog overrides
