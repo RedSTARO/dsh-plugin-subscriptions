@@ -38,7 +38,7 @@ Codex models advertising the fast tier get a composer **Speed** toggle (Standard
 
 ![Speed toggle with the Standard/Fast menu open](https://raw.githubusercontent.com/V1ki/dsh-plugin-subscriptions/main/docs/images/speed-toggle.png)
 
-The composer's stats row shows a compact **subscription usage** pill for the active subscription model's provider (hidden when using non-subscription models). Click it to expand all logged-in providers, accounts (default account starred), reset times, stale status, and Codex credit balances. **Status-bar quota display** (`Current subscription only` / `Hidden`), **Quota percentages** (`Used` / `Remaining`), and the **Left sidebar entry** (`Shown` / `Hidden`) are configurable in **Settings → Subscriptions**, saved per browser, synced across tabs, and share connection-local usage reads without extra upstream polling — see [Usage Tracking & Dashboard](docs/usage-tracking.md) for cache and refresh semantics. Hiding the sidebar entry keeps the page and the Settings section: **Open usage dashboard** in the same card still reaches it.
+The composer’s stats row shows a **subscription usage** pill for the active subscription model’s provider. It hides for non-subscription models. Click it to see accounts (default starred), reset times, stale status and Codex credit balances. In **Settings → Subscriptions → Display**, toggle **Show current subscription quota** and **Show Subscriptions in sidebar**, or choose whether **Quota percentages** shows used or remaining quota. These preferences are saved per browser and synced across tabs. If you hide the sidebar entry, **Open usage dashboard** in the same card still opens the dashboard. See [Usage Tracking & Dashboard](docs/usage-tracking.md) for caching and refresh behavior.
 
 ![Subscription usage pill expanded to show every provider and account](https://raw.githubusercontent.com/V1ki/dsh-plugin-subscriptions/main/docs/images/usage-badge.png)
 
@@ -93,7 +93,7 @@ See the [Provider Guide](docs/providers.md) for authentication, client-version d
 
 ## Install
 
-This private checkout ships its own runtime snapshot. It is not interchangeable with the upstream npm or GitHub distribution. Use the [local build](#develop) and select this package directory in DSH's plugin manager. Compatibility is governed by `engines.dsh` in `package.json`. Building or packing does not install, activate or reload a plugin.
+This checkout ships its own runtime snapshot. It is not interchangeable with the upstream npm or GitHub distribution. Use the [local build](#develop) and select this package directory in DSH's plugin manager. Building or packing does not install, activate or reload a plugin.
 
 Headless usage without installing into a profile (log in via the web UI first — the token file is shared):
 
@@ -220,7 +220,7 @@ The plugin owns its subscription routes, settings, usage displays and tools. It 
 
 ### Runtime and deployment checks
 
-Only `0.4.0-rc.1` was added to the existing engine range, not future prereleases or stable 0.4. Run this check separately for each installed CLI (tested on `0.3.0-rc.2` and `0.4.0-rc.1`) from a checkout with the plugin's runtime dependency `undici` 7.x available:
+The plugin does not restrict the DSH version. It omits `engines.dsh` and declares the host's DSH peers as `*`, so DSH can load new releases and prereleases without a version exemption. Admission does not guarantee API compatibility. Check the target CLI for missing imports, registry methods and slots from a checkout with `undici` 7.x available:
 
 ```sh
 npm run test:dsh -- /path/to/node_modules/@deepseek-ai/dsh

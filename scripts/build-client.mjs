@@ -8,7 +8,7 @@ import { Script } from 'node:vm';
 const target = new URL('../lib/client.js', import.meta.url);
 const source = new URL('../lib/client/api-key-settings.js', import.meta.url);
 const marker = /^\/\/ #(end)?region local API Key settings(\r?\n|$)/gm;
-const browserModules = new Set(['react', 'react/jsx-runtime', 'react-dom', '@deepseek-ai/dsh-client-ui-primitives']);
+const browserModules = new Set(['react', 'react/jsx-runtime', 'react-dom']);
 
 function readLocal(url) {
     if (realpathSync(url) !== fileURLToPath(url)) throw new Error(`Unexpected symlink: ${url.href}`);

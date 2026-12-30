@@ -17,9 +17,10 @@ const { name, version } = JSON.parse(readFileSync(installAnchor));
 assert.equal(name, '@deepseek-ai/dsh');
 const boot = await import(pathToFileURL(fromCli.resolve('@deepseek-ai/dsh-app-boot')));
 assert.equal(boot.getDshRuntimeVersion(), version);
-assert.equal(boot.evaluatePluginCompatibility(manifest), undefined, `Unsupported DSH ${version}`);
-for (const rejected of ['0.2.2-rc.4', '0.4.0-alpha.3', '0.4.0-rc.2', '0.4.0']) {
-    assert.ok(boot.evaluatePluginCompatibility(manifest, {}, rejected)?.requirements['engines.dsh'], rejected);
+// Probe the host's real peer fallback with no exemptions. These are admission
+// checks, not a claim that each release implements the contracts below.
+for (const candidate of [version, '0.0.0-0', '0.4.0-rc.2', '0.4.1-alpha.1', '1.0.0', '99.0.0-beta.1']) {
+    assert.equal(boot.evaluatePluginCompatibility(manifest, {}, candidate), undefined, `DSH ${candidate}`);
 }
 
 // Simulate one external link without loading a profile, touching user data or
@@ -89,11 +90,7 @@ try {
         for (const slot of slots) if (types.includes(`'${slot}':`)) slots.delete(slot);
     }
     assert.deepEqual([...slots], [], 'Missing public client slots');
-    const primitives = dirname(fromCli.resolve('@deepseek-ai/dsh-client-ui-primitives/package.json'));
-    const types = readFileSync(join(primitives, 'lib/types/client/index.d.ts'), 'utf8');
-    for (const [, member] of client.matchAll(/__deepseek_ai_dsh_client_ui_primitives\.(\w+)/g)) {
-        assert.ok(types.includes(`export { ${member} }`), member);
-    }
+    assert.doesNotMatch(client, /require\(["']@deepseek-ai\/dsh-client-/);
     console.log(`DSH ${version}: admitted, ${modules.size} modules linked without plugin evaluation, offline registry and client contracts OK`);
 } finally {
     await ctx.fiber.dispose();

@@ -43,11 +43,26 @@ function fixture(t) {
     return { file, run, check };
 }
 
-test('the only plugin row and loader are this package; no local dependencies', () => {
+test('the package and npm lock retain host peers without a DSH version gate', () => {
     const pkg = JSON.parse(readFileSync(join(root, 'package.json')));
     const lock = JSON.parse(readFileSync(join(root, 'package-lock.json')));
+    assert.equal(pkg.engines?.dsh, undefined);
     assert.deepEqual(lock.packages[''].engines, pkg.engines);
+    assert.deepEqual(lock.packages[''].peerDependencies, pkg.peerDependencies);
+    assert.equal(lock.version, pkg.version);
     assert.equal(lock.packages[''].version, pkg.version);
+    const dsh = Object.entries(pkg.peerDependencies).filter(([name]) => /^@deepseek-ai\/dsh(?:-|$)/.test(name));
+    assert.deepEqual(Object.fromEntries(dsh), {
+        '@deepseek-ai/dsh-attachment': '*',
+        '@deepseek-ai/dsh-home-paths': '*',
+        '@deepseek-ai/dsh-llm': '*',
+        '@deepseek-ai/dsh-tools': '*',
+        '@deepseek-ai/dsh-web': '*',
+    });
+});
+
+test('the only plugin row and loader are this package; no local dependencies', () => {
+    const pkg = JSON.parse(readFileSync(join(root, 'package.json')));
     assert.equal(pkg.main, 'lib/index.js');
     assert.equal(pkg.exports['.'].default, `./${pkg.main}`);
     assert.equal(pkg.exports['./client'].default, `./${client}`);
@@ -111,6 +126,7 @@ test('invalid markers, syntax or external dependencies fail before writing', t =
     }
     for (const [extra, reason] of [
         ['require("unrelated-plugin");', /Unsupported client require/],
+        ['require("@deepseek-ai/dsh-client-ui-primitives");', /Unsupported client require/],
         ['function (', /SyntaxError/],
         ['// #region local API Key settings', /Invalid client region/],
     ]) {
